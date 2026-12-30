@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .cadastro import JUPIA, POR_MEDIA, PORTO_PRIMAVERA
+from .faixas import ESTAGIOS
 
 FAMILIAS = ("natural", "regulada", "defluencia")
 HM3 = 0.0864  # m3/s during one day -> hm3
@@ -124,10 +125,13 @@ class Modelo:
         x += [np.sin(w) * s, np.cos(w) * s, np.sin(w) * an, np.cos(w) * an]
         return np.array(x).T
 
-    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None, alvo=None, maximo=None):
+    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None, alvo=None, maximo=None,
+              min_xingo=None, min_funil=None):
         """Advance one operating month. Each row is an independent case.
 
         maximo: maximum outflow (m3/s) of some plants. The excess is stored; with no room left, it is spilled.
+        min_xingo: minimum outflow at Xingo, held at Itaparica by drawing on Sobradinho.
+        min_funil: minimum outflow of Funil; also turns on the drawdown order of the Paraiba do Sul.
         alvo: {plant: end storage (%)} for plants that follow a declared curve.
         S: storage (%) at the start; nat: natural flow at the network nodes (m3/s).
         Returns end storage, outflows and the natural flow anomaly (the next month needs it).
@@ -173,8 +177,77 @@ class Modelo:
                 fim = np.clip(np.minimum(alvo[i], ini + (q - perda - self.cfg.tucurui_min) * c), 0, 100)
             D[i] = np.maximum(q - perda - (fim - ini) / c, 0)
             F[i] = np.where(falta, np.nan, fim)
+        if min_xingo is not None:
+            self._garantir_xingo(F, D, S, conv, min_xingo)
+        if min_funil is not None:
+            self._ordenar_paraiba(F, D, S, inc, conv, sup, mes, min_funil)
         self._garantir_minimos(F, D, inc, conv, min_pp, min_jupia, maximo)
         return pd.DataFrame(F, index=S.index)[self.res], pd.DataFrame(D, index=S.index), an
+
+    @staticmethod
+    def _garantir_xingo(F, D, S, conv, minimo):
+        """Hold the minimum at Xingo and 30% at Itaparica (Resolution ANA 2081/2017).
+
+        Itaparica first gives up what it would store; Sobradinho releases the rest. The plants
+        between Itaparica and Xingo have no storage.
+        """
+        ini = S[172].values.astype(float)
+        piso = np.where(S[169].values >= 20, np.minimum(30.0, ini), 0.0)
+        sobe = np.maximum(piso - F[172], 0)
+        F[172], D[172] = F[172] + sobe, D[172] - sobe / conv[172]
+        x = np.clip(minimo - D[172], 0, np.maximum(F[172] - np.maximum(ini, piso), 0) / conv[172])
+        F[172], D[172] = F[172] - x * conv[172], D[172] + x
+        x = np.clip(minimo - D[172], 0, np.maximum(F[169] - 1, 0) / conv[169])
+        F[169], D[169], D[172] = F[169] - x * conv[169], D[169] + x, D[172] + x
+
+    def _ordenar_paraiba(self, F, D, S, inc, conv, sup, mes, min_funil):
+        """Split the storage of the Paraiba do Sul by the drawdown order of Joint Resolution 1382/2015.
+
+        April to November only. The storage of the four reservoirs together comes from the policy, less
+        what Funil needs for its minimum. Inside each stage they are drawn in the order Funil, Santa
+        Branca, Paraibuna, Jaguari, each down to the minimum of the stage.
+        """
+        seco = (mes >= 4) & (mes <= 11)
+        ordem = list(ESTAGIOS)
+        if not seco.any() or not all(i in conv for i in ordem):
+            return
+        minimo = {121: 10.0, 122: 30.0, 120: 4.0, 123: 70.0}  # Art. 1
+        hm3 = {i: self.vu[i] / 100 for i in ordem}
+        perda = {i: np.nan_to_num(self.perda[i].reindex(mes).values) for i in ordem}
+        rota = [i for i in self.rede.ordem if i in ordem]
+        S0 = {i: S[i].values.astype(float) for i in ordem}
+
+        def vazoes(E):
+            d = {}
+            for i in rota:
+                q = np.maximum(inc[i].values + sum(d[k] for k in self.rede.mon[i]), 0)
+                d[i] = q - perda[i] - (E[i] - S0[i]) / conv[i]
+            return d
+
+        def tirar(E, quais, sobra):
+            for e in range(4):
+                for i in quais:
+                    piso = ESTAGIOS[i][e] if e < 3 else 0.0
+                    tira = np.minimum(np.maximum(E[i] - piso, 0) * hm3[i], np.maximum(sobra, 0))
+                    E[i] = E[i] - tira / hm3[i]
+                    sobra = sobra - tira
+
+        # Most that each one can hold with the outflows at the minimum. Santa Branca can also store what
+        # Paraibuna releases, so the two share a limit.
+        E = {i: np.array(sup[i], float) for i in ordem}
+        entra = {i: (np.maximum(inc[i].values, 0) - perda[i]) * conv[i] * hm3[i] for i in ordem}  # hm3
+        saida = {i: minimo[i] * conv[i] * hm3[i] for i in ordem}
+        for i in (121, 120):
+            E[i] = np.clip(S0[i] + (entra[i] - saida[i]) / hm3[i], 0, E[i])
+        cabe = sum(S0[i] * hm3[i] + entra[i] for i in (121, 122)) - saida[122]
+        tirar(E, [122, 121], E[121] * hm3[121] + E[122] * hm3[122] - cabe)
+        # what the four have to release to reach the total storage of the policy
+        falta = np.maximum(min_funil - D[123], 0) * conv[123] * hm3[123]
+        total = sum(F[i] * hm3[i] for i in ordem) - falta
+        tirar(E, ordem, sum(E[i] * hm3[i] for i in ordem) - total)
+        d = vazoes(E)
+        for i in ordem:
+            F[i], D[i] = np.where(seco, E[i], F[i]), np.where(seco, np.maximum(d[i], 0), D[i])
 
     def _garantir_minimos(self, F, D, inc, conv, min_pp, min_jupia, maximo=None):
         """Draw on the reservoirs upstream when Jupia or Porto Primavera is below its minimum."""

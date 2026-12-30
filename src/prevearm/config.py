@@ -13,6 +13,7 @@ class Config:
             d = tomllib.load(f)
         raiz = arquivo.resolve().parent
         self.caminhos = {k: (raiz / v) for k, v in d["caminhos"].items()}
+        self.caminhos.setdefault("curvas_seguranca", Path(__file__).parent / "curvas_seguranca.csv")
         self.ano_inicial = d.get("historico", {}).get("ano_inicial", 2010)
         m = d.get("modelo", {})
         self.decaimento = m.get("decaimento_anos", 3.0)

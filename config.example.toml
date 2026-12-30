@@ -5,6 +5,7 @@ calendario  = 'dados\dim_rev_semana_operativa.csv'
 template    = 'dados\volume_uhe.csv'                 # which plants go in the output, and in which order
 prevs       = 'C:\caminho\para\sens'                 # folder with AAAAMM-prevs-CENARIO.rv0
 decks       = 'C:\caminho\para\CenBase'              # folder with DCAAAAMM-sem1 and NWAAAAMM
+# curvas_seguranca = 'dados\curvas_seguranca.csv'   # Sao Francisco curves of the cycle; default: 2022/2023, in the package
 cache       = 'cache'
 saida       = 'saida'
 

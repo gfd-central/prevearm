@@ -6,9 +6,12 @@ The range comes from the storage at the start of the month. The rules, checked i
   Sao Francisco   2081/2017     Tocantins  70/2021
 Outflow limits are monthly means in m3/s (weekly in the Paranapanema, daily for the minimums).
 """
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
+SOBRADINHO = 169
 NORMAL, ATENCAO, ALERTA, RESTRICAO = "normal", "atencao", "alerta", "restricao"
 GRAVIDADE = {NORMAL: 0, ATENCAO: 1, ALERTA: 2, RESTRICAO: 3}
 TOLERANCIA = 0.05  # all the resolutions accept 5% on the outflows
@@ -42,10 +45,10 @@ REGRAS = {
     47: _regra("Paranapanema", "132/2022", UMIDO_ABR, _quatro(40, 30, 25), {ATENCAO: 182, ALERTA: 147, RESTRICAO: 90}),
     49: _regra("Paranapanema", "132/2022", UMIDO_ABR, _quatro(40, 30, 20), {ATENCAO: 322, ALERTA: 161, RESTRICAO: 127}),
     61: _regra("Paranapanema", "132/2022", UMIDO_ABR, _quatro(40, 20, 15), {ATENCAO: 990, ALERTA: 730, RESTRICAO: 405}),
-    # The maximum in the attention range comes from the yearly security curves, not from the resolution
+    # The maximum in the attention range comes from the yearly security curves
     156: _regra("Sao Francisco", "2081/2017", UMIDO_ABR, _tres(60, 30), {}, {},
                 {NORMAL: 150, ATENCAO: 150, RESTRICAO: 100}),
-    169: _regra("Sao Francisco", "2081/2017", UMIDO_ABR, _tres(60, 20), {}, {ATENCAO: 1000},
+    169: _regra("Sao Francisco", "2081/2017", UMIDO_ABR, _tres(60, 20), {RESTRICAO: 900}, None,
                 {NORMAL: 800, ATENCAO: 800, RESTRICAO: 700}),
     251: _regra("Tocantins", "70/2021", UMIDO_MAI, _tres(20, 0)[:2], {ATENCAO: 397}, {ATENCAO: 794, ALERTA: 397},
                 {NORMAL: 100, ATENCAO: 100}, {NORMAL: 300, ATENCAO: 300, ALERTA: 300}),
@@ -72,16 +75,45 @@ def limites(usina, nome, mes):
     return r["maximo"][k].get(nome, np.nan), r["minimo"][k].get(nome, np.nan)
 
 
-def maximos(S, mes, outorga):
-    """Maximum outflow (m3/s) of each plant with a range, from the storage S at the start of the month.
+def ler_curvas(arquivo):
+    """{(plant, month): [(storage % up to which it applies, m3/s)]} of the Sao Francisco security curves."""
+    r, cab = {}, None
+    for l in Path(arquivo).read_text(encoding="utf-8").splitlines():
+        c = l.split("#")[0].strip().split(";")
+        if c[0] == "usina":
+            cab = [float(x) for x in c[2:]]
+        elif len(c) > 2:
+            r[int(c[0]), int(c[1])] = [(float(x), q) for x, q in zip(c[2:], cab) if x.strip()]
+    return r
 
-    Attention or worse: the number of the resolution. Normal, or no number there: the licensed maximum.
+
+def maxima(u, volume, mes, outorga, curvas, perda=0.0):
+    """Maximum monthly outflow (m3/s) of a plant for its storage at the start of the month.
+
+    Normal: the licensed maximum. Attention or worse: the number of the resolution or, in the Sao
+    Francisco attention range, of the security curve. The curve of Sobradinho is given at Xingo, so
+    the water lost on the way (evaporation and withdrawals) is added.
     """
-    def um(u, v):
-        x = limites(u, faixa(u, v, mes), mes)[0]
-        return outorga[u] if np.isnan(x) else x
+    f = faixa(u, volume, mes)
+    if f == ATENCAO and (u, mes) in curvas:
+        c = curvas[u, mes]
+        x = next((q for v, q in c if volume <= v), c[-1][1])
+    else:
+        x = limites(u, f, mes)[0]
+    if np.isnan(x):
+        return outorga[u]
+    return x + (perda if u == SOBRADINHO else 0)
 
-    return pd.DataFrame({u: [um(u, v) for v in S[u]] for u in REGRAS if u in S}, index=S.index)
+
+def maximos(S, mes, outorga, curvas, perda=0.0):
+    """Maximum outflow of each plant with a range; rows and columns as in S."""
+    return pd.DataFrame({u: [maxima(u, v, mes, outorga, curvas, perda) for v in S[u]] for u in REGRAS if u in S},
+                        index=S.index)
+
+
+def minimo_xingo(S):
+    """Minimum outflow at Xingo (m3/s), set by the range of Sobradinho."""
+    return np.select([S[SOBRADINHO] >= 60, S[SOBRADINHO] >= 20], [1100.0, 800.0], 700.0)
 
 
 def estagio(volumes):
@@ -99,8 +131,9 @@ def _mudanca(antes, agora, ordem):
     return ("piorou" if ordem(agora) > ordem(antes) else "melhorou") + f": {antes} -> {agora}"
 
 
-def sinalizar(t, v, outorga):
-    """t: storage table, v: outflow table of the forecast. One row per scenario, month and plant."""
+def sinalizar(t, v, maximo):
+    """t: storage table, v: outflow table, maximo(plant, storage, month): maximum outflow.
+    One row per scenario, month and plant."""
     q = v.set_index(["cenario", "ano", "mes", "usina"]).defluente_m3s.to_dict()
     nome = t.drop_duplicates("usina").set_index("usina").nome
     faixa_erro = "p10" in t
@@ -120,8 +153,7 @@ def sinalizar(t, v, outorga):
                 if u not in vol:
                     continue
                 f = atual[u] = faixa(u, vol[u], m)
-                mx, mn = limites(u, f, m)
-                mx = outorga[u] if np.isnan(mx) else mx
+                mx, mn = maximo(u, vol[u], m), limites(u, f, m)[1]
                 d = q.get((cen, a, m, u), np.nan)
                 alerta = (("vertimento" if f == NORMAL else "acima do maximo") if d > mx * (1 + TOLERANCIA) else
                           "abaixo do minimo" if d < mn * (1 - TOLERANCIA) else "")

@@ -220,7 +220,7 @@ def test_sinalizar_mudanca_e_limite():
                      columns=["cenario", "ano", "mes", "usina", "nome", "volume_pct"])
     v = pd.DataFrame([("a", 2027, m, 6, q) for m, q in ((1, 900), (2, 520), (3, 450))],
                      columns=["cenario", "ano", "mes", "usina", "defluente_m3s"])
-    r = sinalizar(t, v, {6: 1500.0}).set_index(["usina", "mes"])
+    r = sinalizar(t, v, lambda u, x, m: {55.0: 1500, 45.0: 500, 15.0: 400}[x]).set_index(["usina", "mes"])
     assert r.mudanca[6].tolist() == ["", "piorou: normal -> atencao", "piorou: atencao -> restricao"]
     assert r.alerta[6].tolist() == ["", "", "acima do maximo"]  # 520 is inside the 5% tolerance of 500
     assert r.faixa[17].tolist() == ["abaixo do piso", "acima do piso", "sem piso"]
@@ -244,11 +244,53 @@ def test_vazao_maxima(modelo):
 def test_maximos_por_faixa_e_planilha(tmp_path):
     from openpyxl import load_workbook
     from prevearm import faixas as fx
-    r = fx.maximos(pd.DataFrame({24: [60.0, 40.0], 156: [70.0, 40.0]}), 12, {24: 1003.0, 156: 772.0})
+    r = fx.maximos(pd.DataFrame({24: [60.0, 40.0], 156: [70.0, 40.0]}), 12, {24: 1003.0, 156: 772.0}, {})
     assert r[24].tolist() == [1003, 140] and r[156].tolist() == [772, 772]
     t = pd.DataFrame([("a", 2027, m, 24, "EMB", v) for m, v in ((1, 60.0), (2, 45.0))],
                      columns=["cenario", "ano", "mes", "usina", "nome", "volume_pct"])
     v = pd.DataFrame([("a", 2027, 1, 24, 100)], columns=["cenario", "ano", "mes", "usina", "defluente_m3s"])
-    fx.planilha(fx.sinalizar(t, v, {24: 1003.0}), tmp_path / "f.xlsx")
+    fx.planilha(fx.sinalizar(t, v, lambda u, x, m: 1003.0), tmp_path / "f.xlsx")
     w = load_workbook(tmp_path / "f.xlsx")["Por usina"]
     assert (w["D5"].value, w["E5"].value) == ("Normal\n60%", "Atenção\n45%")
+
+
+def test_curva_de_seguranca():
+    from importlib.resources import files
+    from prevearm import faixas as fx
+    c = fx.ler_curvas(files("prevearm") / "curvas_seguranca.csv")
+    out = {156: 772.0, 169: 3688.0}
+    assert fx.maxima(156, 57, 12, out, c) == 500  # example of the technical note
+    assert fx.maxima(169, 53.4, 1, out, c, 90) == 1290
+    assert fx.maxima(169, 58, 5, out, c, 0) == 850 and fx.maxima(169, 59, 8, out, c, 0) == 1000
+    assert fx.maxima(169, 65, 5, out, c, 90) == 3688 and fx.maxima(169, 15, 5, out, c, 0) == 900
+    assert all(v == sorted(v) for v in c.values()) and len(c) == 24
+
+
+def test_paraiba_segue_a_ordem():
+    res = [123, 122, 121, 120]
+    rede = Rede(res, {121: 122, 122: 123, 120: 123, 123: 0, 45: 46, 46: 66, 66: 0})
+    mod = SimpleNamespace(vu={123: 605.0, 122: 292.0, 121: 2623.0, 120: 794.0}, rede=rede,
+                          perda={i: pd.Series(0.0, index=range(1, 13)) for i in res})
+    S = pd.DataFrame({123: [60.0, 30.0], 122: [85.0, 70.0], 121: [64.0, 64.0], 120: [100.0, 81.0]})
+    inc = pd.DataFrame({i: [10.0, 10.0] for i in res})
+    conv = {i: np.full(2, 30 * HM3 * 100 / mod.vu[i]) for i in res}
+    sup = {i: np.full(2, 100.0) for i in res}
+    F = {i: S[i].values - 5 for i in res}
+    D = {i: np.full(2, 100.0) for i in res}
+    antes = sum(F[i] * mod.vu[i] for i in res)
+    Modelo._ordenar_paraiba(mod, F, D, S, inc, conv, sup, np.array([7, 7]), 70)
+    np.testing.assert_allclose(sum(F[i] * mod.vu[i] for i in res), antes)
+    assert F[123][0] < 60 and F[121][0] >= 63.9 and F[120][0] == 100  # Funil first
+    assert F[120][1] < 81 and F[122][1] <= 70
+    entra = sum(inc[i] for i in res).values + sum((S[i].values - F[i]) / conv[i] for i in res)
+    np.testing.assert_allclose(D[123], entra)
+
+
+def test_minimo_xingo():
+    conv = {169: np.full(2, 0.8 / 100), 172: np.full(2, 7.0 / 100)}
+    S = pd.DataFrame({169: [50.0, 50.0], 172: [40.0, 30.0]})
+    F, D = {169: np.array([49.0, 49.0]), 172: np.array([45.0, 25.0])}, {169: np.array([850.0, 850.0]), 172: np.array([740.0, 800.0])}
+    Modelo._garantir_xingo(F, D, S, conv, 800.0)
+    assert D[172].tolist() == [800, 800] and D[169][0] == 850  # the first case is solved inside Itaparica
+    assert F[172][0] == pytest.approx(45 - 60 * 0.07) and F[172][1] == 30
+    assert D[169][1] == pytest.approx(850 + 5 / 0.07) and F[169][1] < 49

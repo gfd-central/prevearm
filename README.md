@@ -55,6 +55,17 @@ Output in the `saida` folder:
    value of the next-to-last stage, in hm³ over 41,449.68. It falls short of the curve only if the inflow cannot
    support it with the outflow at 2,000 m³/s; the program warns when that happens.
 
+6. **São Francisco.** In the attention range the outflow of Três Marias and Sobradinho is limited by the ONS
+   security curves (`curvas_seguranca`). The package brings the 2022/2023 ones: point the config to a file with
+   the curves of the cycle in study. The Sobradinho curve is given at Xingó, so the water lost between them, taken
+   from the history of each month, is added. Xingó keeps its minimum (1,100, 800 or 700 m³/s by the range of
+   Sobradinho) and Itaparica its 30%.
+7. **Paraíba do Sul.** From April to November the storage of the four reservoirs together comes from the policy,
+   and the split follows the order of Joint Resolution 1382/2015: Funil, Santa Branca, Paraibuna, Jaguari, each
+   down to the minimum of the stage before the next stage starts. Funil releases what Santa Cecília needs to reach
+   190 m³/s. Against the policy alone, in the 2018 to 2026 backtest at 12 months, the error falls at Funil (13.9 to
+   11.5 points) and Paraibuna (10.9 to 9.7) and rises at Jaguari (12.5 to 18.3) and Santa Branca (12.4 to 13.0).
+
 ## ANA operating ranges
 
 `flags_ana.csv` has one row per scenario, month and plant: range at the start of the month (`faixa`), whether it
@@ -76,8 +87,8 @@ flag says `vertimento`. Water drawn for the Jupiá and Porto Primavera minimums 
 | Tocantins | 70/2021 | Serra da Mesa |
 
 * The resolutions look at the first day of the month (every week in the Paranapanema); the flag uses the eve of RV0.
-* In the attention range of the São Francisco the maximum comes from yearly security curves. Only the
-  1,000 m³/s dry season ceiling of Sobradinho is checked. Xingó is not a forecast reservoir and is not checked.
+* Stage 3 minimums are the ones of Resolution 1382/2015. The lower ones a 2026 joint notice allows until
+  1 December 2027 depend on triggers and are not used.
 
 ## Accuracy
 
