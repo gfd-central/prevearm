@@ -26,6 +26,7 @@ Output in the `saida` folder:
 | `resumo_vazoes.csv` | Natural flow and forecast outflow of each reservoir, Jupiá, Porto Primavera and Itaipu |
 | `resumo_ear.csv` | Equivalent storage of each subsystem, with the ONS accounting |
 | `flags_ana.csv` | Operating range of the plants with an ANA resolution, changes of range and outflow limits |
+| `faixas_ana.xlsx` | Coloured table of the ranges by month, plant and scenario |
 
 ## Inputs
 
@@ -59,7 +60,11 @@ Output in the `saida` folder:
 `flags_ana.csv` has one row per scenario, month and plant: range at the start of the month (`faixa`), whether it
 got better or worse since the month before (`mudanca`), the range at the p10 and p90 of storage, the outflow
 limits of the range and an `alerta` when the forecast outflow breaks them by more than the 5% tolerance.
-The flags do not change the forecast.
+
+The forecast respects the maximum outflow. In attention or worse it is the number of the resolution. In normal,
+or when the resolution gives no number, it is the licensed maximum (`engolimento-max` in the plant tab of the
+workbook). The excess is stored; once the reservoir reaches its flood control cap the rest is spilled, and the
+flag says `vertimento`. Water drawn for the Jupiá and Porto Primavera minimums also has to fit in the maximum.
 
 | System | Resolution | Plants |
 |---|---|---|
@@ -73,7 +78,6 @@ The flags do not change the forecast.
 * The resolutions look at the first day of the month (every week in the Paranapanema); the flag uses the eve of RV0.
 * In the attention range of the São Francisco the maximum comes from yearly security curves. Only the
   1,000 m³/s dry season ceiling of Sobradinho is checked. Xingó is not a forecast reservoir and is not checked.
-* Limits given as the maximum turbined flow of the grant are not checked.
 
 ## Accuracy
 

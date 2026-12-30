@@ -124,9 +124,10 @@ class Modelo:
         x += [np.sin(w) * s, np.cos(w) * s, np.sin(w) * an, np.cos(w) * an]
         return np.array(x).T
 
-    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None, alvo=None):
+    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None, alvo=None, maximo=None):
         """Advance one operating month. Each row is an independent case.
 
+        maximo: maximum outflow (m3/s) of some plants. The excess is stored; with no room left, it is spilled.
         alvo: {plant: end storage (%)} for plants that follow a declared curve.
         S: storage (%) at the start; nat: natural flow at the network nodes (m3/s).
         Returns end storage, outflows and the natural flow anomaly (the next month needs it).
@@ -165,14 +166,17 @@ class Modelo:
             fim = np.clip(fim - np.maximum(self.dmin[i] - d, 0) * c, piso, sup[i])
             # never store more than arrives
             fim = np.minimum(fim, np.maximum(ini + (q - perda) * c, 0))
+            if maximo is not None and i in maximo:
+                d = q - perda - (fim - ini) / c
+                fim = np.maximum(fim, np.minimum(fim + np.maximum(d - maximo[i].values, 0) * c, sup[i]))
             if alvo and i in alvo:  # as close to the curve as the inflow allows
                 fim = np.clip(np.minimum(alvo[i], ini + (q - perda - self.cfg.tucurui_min) * c), 0, 100)
             D[i] = np.maximum(q - perda - (fim - ini) / c, 0)
             F[i] = np.where(falta, np.nan, fim)
-        self._garantir_minimos(F, D, inc, conv, min_pp, min_jupia)
+        self._garantir_minimos(F, D, inc, conv, min_pp, min_jupia, maximo)
         return pd.DataFrame(F, index=S.index)[self.res], pd.DataFrame(D, index=S.index), an
 
-    def _garantir_minimos(self, F, D, inc, conv, min_pp, min_jupia):
+    def _garantir_minimos(self, F, D, inc, conv, min_pp, min_jupia, maximo=None):
         """Draw on the reservoirs upstream when Jupia or Porto Primavera is below its minimum."""
         mj = min_jupia if min_jupia is not None else min_pp * self.cfg.min_jupia / self.cfg.min_pp
         rede, cfg = self.rede, self.cfg
@@ -183,6 +187,13 @@ class Modelo:
             if not (deficit > 0).any():
                 continue
             disp = {i: np.nan_to_num(np.maximum(F[i] - cfg.reserva, 0)) / conv[i] for i in fontes if i in conv}
+            # what passes through a plant with a maximum outflow has to fit in it
+            for k in [k for k in rede.ordem if maximo is not None and k in maximo]:
+                passam = [i for i in disp if i == k or rede._passa(i, k)]
+                if passam:
+                    folga = np.maximum(maximo[k].values - D[k], 0)
+                    f = np.minimum(folga / np.maximum(sum(disp[i] for i in passam), 1e-6), 1)
+                    disp |= {i: disp[i] * f for i in passam}
             fr = np.minimum(deficit / np.maximum(sum(disp.values()), 1e-6), 1)
             for i, v in disp.items():
                 extra = fr * v

@@ -5,7 +5,7 @@ import pandas as pd
 from . import decks as dk
 from .cadastro import POR_MEDIA, TUCURUI
 from .calendario import proximo, rv0, semanas
-from .faixas import sinalizar
+from .faixas import maximos, planilha, sinalizar
 from .modelo import Modelo
 
 CABECALHO = ("# ID;VOLUME;TIPO: 0 - altera percentualmente o valor, 1 - aplica o valor percentual "
@@ -146,7 +146,8 @@ def prever(base, cfg, erros=None):
             [dk.natural_dos_prevs(dk.ler_prevs(cenarios[c][k]), *k, nos, base.cad.posto) for c in nomes],
             index=nomes)
         teto = pd.DataFrame([tetos[k]] * len(nomes), index=nomes)
-        S, D, an = mod.passo(S, nat, k[1], semanas(*k) * 7, dem[k], cfg.min_pp, an, teto, cfg.min_jupia, curva.get(k))
+        S, D, an = mod.passo(S, nat, k[1], semanas(*k) * 7, dem[k], cfg.min_pp, an, teto, cfg.min_jupia, curva.get(k),
+                             maximos(S, k[1], base.cad.outorga))
         for i, x in curva.get(k, {}).items():
             falta = [c for c in nomes if S.at[c, i] < x - 0.1]
             if falta:
@@ -173,7 +174,9 @@ def prever(base, cfg, erros=None):
         cfg["saida"] / "resumo_ear.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     v = pd.DataFrame(vazoes, columns=["cenario", "ano", "mes", "usina", "nome", "natural_m3s", "defluente_m3s"])
     v.to_csv(cfg["saida"] / "resumo_vazoes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
-    sinalizar(t, v).to_csv(
+    f = sinalizar(t, v, base.cad.outorga)
+    planilha(f, cfg["saida"] / "faixas_ana.xlsx")
+    f.to_csv(
         cfg["saida"] / "flags_ana.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     return t, v, origem, avisos
 

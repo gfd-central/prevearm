@@ -72,6 +72,18 @@ def limites(usina, nome, mes):
     return r["maximo"][k].get(nome, np.nan), r["minimo"][k].get(nome, np.nan)
 
 
+def maximos(S, mes, outorga):
+    """Maximum outflow (m3/s) of each plant with a range, from the storage S at the start of the month.
+
+    Attention or worse: the number of the resolution. Normal, or no number there: the licensed maximum.
+    """
+    def um(u, v):
+        x = limites(u, faixa(u, v, mes), mes)[0]
+        return outorga[u] if np.isnan(x) else x
+
+    return pd.DataFrame({u: [um(u, v) for v in S[u]] for u in REGRAS if u in S}, index=S.index)
+
+
 def estagio(volumes):
     """Stage (0 to 3) of the Paraiba do Sul: it moves on when every reservoir has reached the
     minimum of the current one (5% tolerance)."""
@@ -87,7 +99,7 @@ def _mudanca(antes, agora, ordem):
     return ("piorou" if ordem(agora) > ordem(antes) else "melhorou") + f": {antes} -> {agora}"
 
 
-def sinalizar(t, v):
+def sinalizar(t, v, outorga):
     """t: storage table, v: outflow table of the forecast. One row per scenario, month and plant."""
     q = v.set_index(["cenario", "ano", "mes", "usina"]).defluente_m3s.to_dict()
     nome = t.drop_duplicates("usina").set_index("usina").nome
@@ -109,8 +121,9 @@ def sinalizar(t, v):
                     continue
                 f = atual[u] = faixa(u, vol[u], m)
                 mx, mn = limites(u, f, m)
+                mx = outorga[u] if np.isnan(mx) else mx
                 d = q.get((cen, a, m, u), np.nan)
-                alerta = ("acima do maximo" if d > mx * (1 + TOLERANCIA) else
+                alerta = (("vertimento" if f == NORMAL else "acima do maximo") if d > mx * (1 + TOLERANCIA) else
                           "abaixo do minimo" if d < mn * (1 - TOLERANCIA) else "")
                 erro = dict(faixa_p10=faixa(u, x.p10[u], m), faixa_p90=faixa(u, x.p90[u], m)) if faixa_erro else {}
                 linha(u, r["sistema"], r["resolucao"], f, GRAVIDADE.get, **erro, vazao_maxima=mx, vazao_minima=mn,
@@ -128,3 +141,61 @@ def sinalizar(t, v):
                     linha(u, "Paraiba do Sul", "1382/2015", NOME_ESTAGIO[e], NOME_ESTAGIO.index,
                           alerta=f"abaixo do minimo do estagio ({p[min(e, 2)]}%)" if abaixo else "")
     return pd.DataFrame(linhas)
+
+
+ROTULO = {NORMAL: "Normal", ATENCAO: "Atenção", ALERTA: "Alerta", RESTRICAO: "Restrição",
+          "acima do piso": "Acima do piso", "abaixo do piso": "Abaixo do piso", "sem piso": "Sem piso",
+          "estagio 1": "1", "estagio 2": "2", "estagio 3": "3", "abaixo do estagio 3": "Abaixo do 3"}
+COR = {NORMAL: "C6E7CB", ATENCAO: "FFE08A", ALERTA: "F9B26B", RESTRICAO: "EE8A80",
+       "acima do piso": "E6EEE8", "abaixo do piso": "EE8A80", "sem piso": "EEEEEE",
+       "estagio 1": "C6E7CB", "estagio 2": "FFE08A", "estagio 3": "F9B26B", "abaixo do estagio 3": "EE8A80"}
+MESES = "jan fev mar abr mai jun jul ago set out nov dez".split()
+
+
+def planilha(f, arquivo):
+    """Coloured table of the ranges: plant and scenario in the rows, months in the columns."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    wb = Workbook()
+    ordem = {u: n for n, u in enumerate([24, 31, 33, 6, 7, 17, 18, 47, 49, 61, 156, 169, 172, 251, 123, 122, 121, 120])}
+    cens = list(dict.fromkeys(f.cenario))
+    f = f.assign(o=f.usina.map(ordem), c=f.cenario.map(cens.index))
+    meses = sorted(set(zip(f.ano, f.mes)))
+    cel = {(r.cenario, r.usina, r.ano, r.mes): (r.faixa, r.volume_pct) for r in f.itertuples()}
+    centro = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    lado = Side(style="thin", color="FFFFFF")
+    forte = Side(style="medium", color="7F7F7F")
+    for k, (titulo, chave) in enumerate((("Por usina", ["o", "c"]), ("Por cenário", ["c", "o"]))):
+        w = wb.active if k == 0 else wb.create_sheet()
+        w.title = titulo
+        w["A1"] = "Faixa de operação das resoluções da ANA no início de cada mês (sábado da RV0) e volume útil previsto"
+        w["A1"].font = Font(bold=True, size=13)
+        w["A2"] = ("Paraíba do Sul: estágio de deplecionamento (1, 2 ou 3). São Simão, Marimbondo, A. Vermelha e Itaparica "
+                   "não têm faixa, só um piso de volume. Xingó segue a faixa de Sobradinho.")
+        for j, t in enumerate(["Sistema", "Usina", "Cenário"] + [f"{MESES[m - 1]}/{a % 100}" for a, m in meses], 1):
+            x = w.cell(4, j, t)
+            x.font, x.fill, x.alignment = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="404040"), centro
+        n, grupo = 4, None
+        for r in f.drop_duplicates(["cenario", "usina"]).sort_values(chave).itertuples():
+            n += 1
+            novo = getattr(r, chave[0]) != grupo
+            grupo = getattr(r, chave[0])
+            for j, t in enumerate((r.sistema, r.nome, r.cenario), 1):
+                w.cell(n, j, t).alignment = Alignment(vertical="center")
+            for j, (a, m) in enumerate(meses, 4):
+                fx, v = cel[r.cenario, r.usina, a, m]
+                x = w.cell(n, j, f"{ROTULO[fx]}\n{v:.0f}%")
+                x.fill, x.alignment, x.font = PatternFill("solid", fgColor=COR[fx]), centro, Font(size=9)
+            for j in range(1, 4 + len(meses)):
+                w.cell(n, j).border = Border(top=forte if novo else lado, left=lado, right=lado)
+            w.row_dimensions[n].height = 26
+        for col, larg in zip("ABC", (16, 17, 10)):
+            w.column_dimensions[col].width = larg
+        for j in range(4, 4 + len(meses)):
+            w.column_dimensions[w.cell(4, j).column_letter].width = 11.5
+        w.freeze_panes = "D5"
+        w.auto_filter.ref = f"A4:{w.cell(n, 3 + len(meses)).coordinate}"
+        w.page_setup.orientation, w.page_setup.fitToWidth, w.page_setup.fitToHeight = "landscape", 1, 0
+        w.sheet_properties.pageSetUpPr.fitToPage = True
+    wb.save(arquivo)

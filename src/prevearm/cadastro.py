@@ -18,6 +18,8 @@ class Cadastro:
         self.jusante = c.set_index("usina_id").usina_jusante_id.astype(int).to_dict()
         self.nome = self.uhe.Usina.str.strip()
         self.posto = self.uhe.Posto.astype(int)
+        # Maximum licensed outflow of the plant (m3/s)
+        self.outorga = self.uhe["engolimento-max"].astype(float)
         self.vol_util = self.uhe["Vol.Máx.(hm3)"] - self.uhe["Vol.min.(hm3)"]
 
     def volume_da_cota(self, i, cota):

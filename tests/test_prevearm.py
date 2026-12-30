@@ -220,7 +220,35 @@ def test_sinalizar_mudanca_e_limite():
                      columns=["cenario", "ano", "mes", "usina", "nome", "volume_pct"])
     v = pd.DataFrame([("a", 2027, m, 6, q) for m, q in ((1, 900), (2, 520), (3, 450))],
                      columns=["cenario", "ano", "mes", "usina", "defluente_m3s"])
-    r = sinalizar(t, v).set_index(["usina", "mes"])
+    r = sinalizar(t, v, {6: 1500.0}).set_index(["usina", "mes"])
     assert r.mudanca[6].tolist() == ["", "piorou: normal -> atencao", "piorou: atencao -> restricao"]
     assert r.alerta[6].tolist() == ["", "", "acima do maximo"]  # 520 is inside the 5% tolerance of 500
     assert r.faixa[17].tolist() == ["abaixo do piso", "acima do piso", "sem piso"]
+
+
+def test_vazao_maxima(modelo):
+    mod, base = modelo
+    nat = base.natural.iloc[[91]]
+    mx = pd.DataFrame({6: [300.0]})
+    S, F, D, _ = _passo(mod, nat, maximo=mx)
+    _, F0, D0, _ = _passo(mod, nat)
+    assert D0[6].iloc[0] > 300 and D[6].iloc[0] <= 300 + 1e-6 and F[6].iloc[0] > F0[6].iloc[0]
+    # the call from downstream also has to fit in the maximum
+    _, F, D, _ = _passo(mod, nat * 0.25, maximo=mx)
+    assert D[6].iloc[0] <= 300 + 1e-6
+    # full reservoir: the excess is spilled
+    _, F, D, _ = _passo(mod, nat * 3, s0=100.0, maximo=mx)
+    assert F[6].iloc[0] == pytest.approx(100) and D[6].iloc[0] > 300
+
+
+def test_maximos_por_faixa_e_planilha(tmp_path):
+    from openpyxl import load_workbook
+    from prevearm import faixas as fx
+    r = fx.maximos(pd.DataFrame({24: [60.0, 40.0], 156: [70.0, 40.0]}), 12, {24: 1003.0, 156: 772.0})
+    assert r[24].tolist() == [1003, 140] and r[156].tolist() == [772, 772]
+    t = pd.DataFrame([("a", 2027, m, 24, "EMB", v) for m, v in ((1, 60.0), (2, 45.0))],
+                     columns=["cenario", "ano", "mes", "usina", "nome", "volume_pct"])
+    v = pd.DataFrame([("a", 2027, 1, 24, 100)], columns=["cenario", "ano", "mes", "usina", "defluente_m3s"])
+    fx.planilha(fx.sinalizar(t, v, {24: 1003.0}), tmp_path / "f.xlsx")
+    w = load_workbook(tmp_path / "f.xlsx")["Por usina"]
+    assert (w["D5"].value, w["E5"].value) == ("Normal\n60%", "Atenção\n45%")
