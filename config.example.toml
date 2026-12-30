@@ -1,0 +1,31 @@
+# Copy to config.toml and edit. Use single quotes so Windows backslashes are kept as they are.
+[caminhos]
+modelagem   = 'dados\modelagem.xlsx'                 # tabs "Modelagem cascata UHEs" and "Modelagem UHEs"
+calendario  = 'dados\dim_rev_semana_operativa.csv'
+template    = 'dados\volume_uhe.csv'                 # which plants go in the output, and in which order
+prevs       = 'C:\caminho\para\sens'                 # folder with AAAAMM-prevs-CENARIO.rv0
+decks       = 'C:\caminho\para\CenBase'              # folder with DCAAAAMM-sem1 and NWAAAAMM
+cache       = 'cache'
+saida       = 'saida'
+
+[historico]
+ano_inicial = 2010
+
+[modelo]
+decaimento_anos = 5.0    # weight of a past year = exp(-age / this)
+ridge = 10.0
+usar_demanda = true      # seasonal net-load signal (load - wind - solar) from the NEWAVE deck
+
+[restricoes]
+# Minimum outflow in m3/s during the forecast, held by drawing on the reservoirs upstream.
+jupia = 3300
+porto_primavera = 3900
+volume_reserva_pct = 10  # upstream reservoirs are not drawn below this level to hold the minimum
+
+# Porto Primavera minimum in force in the past: from (AAAAMM) = m3/s. The model learns how the
+# upstream reservoirs answer to it. ASSUMED from observed outflows; correct it if you have the acts.
+[restricoes.porto_primavera_historico]
+200001 = 5500
+201404 = 4600
+202106 = 2900
+202109 = 3900

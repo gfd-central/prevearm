@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prevearm"
+version = "0.1.0"
+description = "Monthly reservoir storage forecast for NEWAVE/DECOMP hydro plants, based on observed operation"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pandas", "pyarrow", "openpyxl", "requests"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+prevearm = "prevearm.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

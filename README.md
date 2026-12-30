@@ -1,0 +1,75 @@
+# prevearm
+
+Forecasts the storage of each hydro plant of the Brazilian system at the start of every operating
+month (the Saturday of RV0) and writes it as `volume_uhe.csv`, ready to feed chained NEWAVE/DECOMP runs.
+
+The chained models carry storage forward with their own dispatch. Here storage follows what ONS has
+actually done in similar conditions, given a natural flow scenario.
+
+## Use
+
+```
+pip install -e .
+copy config.example.toml config.toml     (then set the folders)
+
+prevearm baixar      download or update the ONS history (run it before each new study)
+prevearm backtest    measure the errors on past years; also feeds the p10/p90 columns
+prevearm prever      write the files
+```
+
+Output in the `saida` folder:
+
+| File | Content |
+|---|---|
+| `<scenario>/<AAAAMM>/volume_uhe.csv` | One file per month, for the NEWAVE and DECOMP decks of that month |
+| `resumo_volumes.csv` | All scenarios together, with an 80% band from the backtest errors |
+| `resumo_vazoes.csv` | Natural flow and forecast outflow of each reservoir, Jupiá, Porto Primavera and Itaipu |
+
+## Inputs
+
+* **ONS open data**, downloaded by the program: hydraulic operation, energy balance, stored energy.
+* **Modelling workbook**: tabs `Modelagem cascata UHEs` and `Modelagem UHEs`.
+* **prevs**: `AAAAMM-prevs-SCENARIO.rv0`, weekly natural flow by posto. Only the weeks that belong to the
+  operating month are used. Incremental flows are rebuilt from the cascade.
+* **Decks**: `UH` of the first DECOMP deck (start storage), `VMAXT` of `modif.dat` or `VE` of the dadger
+  (flood control caps), `sistema.dat` (load, wind, solar).
+
+## Method
+
+1. **One storage scale for the whole history.** The useful volume published by ONS changed scale at many
+   plants. It is rebuilt from the reservoir level with the current relation.
+2. **Operating policy.** For each reservoir, ridge regressions learn how storage and outflow respond to
+   storage, natural flow, regulated inflow, season, net load and how much of the Porto Primavera minimum is
+   not covered by natural flow. Recent years weigh more.
+3. **Cascade water balance.** Reservoirs are solved from upstream to downstream, month by month, so the
+   outflow of one is the inflow of the next. Storage stays between the lowest level seen and the cap.
+4. **Jupiá and Porto Primavera minimums.** If the outflow is below the minimum, the missing water is drawn
+   from all the reservoirs upstream, in proportion to what each has available.
+
+## Accuracy
+
+Backtest with starts in every month from 2018 to 2026, each year trained only on the years before it.
+Observed flows and load are used, so this is the error of the operation, not of the flow forecast.
+Mean absolute error in percentage points, weighted by stored energy capacity:
+
+| Months ahead | Model | Average of the month | Storage unchanged |
+|---|---|---|---|
+| 1 | 3.5 | 18.3 | 6.4 |
+| 3 | 6.4 | 18.4 | 15.6 |
+| 6 | 8.2 | 18.6 | 21.8 |
+| 12 | 10.1 | 19.2 | 17.0 |
+
+The model settings were chosen looking at these same years, so expect slightly larger errors in use.
+
+## Limits to know
+
+* The past Porto Primavera minimums in the config are assumed from observed outflows.
+* Itaipu and Jordão have only weekly storage and get their recent mean. Small reservoirs with daily or
+  weekly swings (Garibaldi, Retiro Baixo, Peixe Angical, Capim Branco 1) are close to unpredictable.
+* Load, wind and solar enter as a seasonal shape inside the deck. A uniform change of load in every month
+  does not change the result.
+* Plants with 0 useful volume in the deck and run-of-river plants are written as 0.
+
+## Tests
+
+`pip install -e .[dev]` and `pytest`.

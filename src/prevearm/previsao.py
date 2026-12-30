@@ -1,0 +1,159 @@
+"""Forecast for the prevs scenarios and writing of the volume_uhe.csv files."""
+import numpy as np
+import pandas as pd
+
+from . import decks as dk
+from .cadastro import POR_MEDIA
+from .calendario import proximo, rv0, semanas
+from .modelo import Modelo
+
+CABECALHO = ("# ID;VOLUME;TIPO: 0 - altera percentualmente o valor, 1 - aplica o valor percentual "
+             "de volume, 2 - soma percentualmente ao volume útil")
+
+
+def ler_template(arquivo):
+    """Plant codes, in file order."""
+    linhas = arquivo.read_text(encoding="utf-8-sig").splitlines()
+    return [int(l.split(";")[0]) for l in linhas if l.split(";")[0].strip().isdigit()]
+
+
+def escrever(arquivo, volumes):
+    linhas = [CABECALHO] + [f"{i};{round(v, 1):g};1" for i, v in volumes.items()] + ["FIM;;"]
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_bytes(("\r\n".join(linhas) + "\r\n").encode("utf-8"))
+
+
+def estado_inicial(base, cfg, ano, mes, avisos):
+    """Storage at the RV0 of the first month: the deck's UH records, else the ONS observation."""
+    d = dk.pasta_deck(cfg["decks"], "DC", ano, mes)
+    arq = dk.achar(d, *(f"dadger.rv{r}" for r in range(6))) if d else None
+    if arq:
+        return dk.volumes_iniciais(arq), f"UH of {d.name}"
+    dia = min(rv0(ano, mes) - pd.Timedelta(days=1), base.ultimo_dia)
+    avisos.append(f"no DECOMP deck for {ano}-{mes:02d}: start storage from ONS on {dia.date()}")
+    return base.diario.loc[dia].clip(0, 100).dropna().to_dict(), f"ONS {dia.date()}"
+
+
+def _tetos(cfg, base, meses, avisos):
+    """Cap (%) at the end of each month: flood control VMAXT of the NEWAVE deck, else DECOMP VE."""
+    r = {}
+    for a, m in meses:
+        t = pd.Series(100.0, index=base.res)
+        nw, dc = (dk.pasta_deck(cfg["decks"], p, a, m) for p in ("NW", "DC"))
+        modif = dk.achar(nw, "modif.dat") if nw else None
+        dadger = dk.achar(dc, *(f"dadger.rv{k}" for k in range(6))) if dc else None
+        if modif:
+            lim = dk.volume_maximo(modif, a, m)
+        elif dadger:
+            n = semanas(a, m)
+            lim = {i: v[min(n, len(v)) - 1] for i, v in dk.volumes_espera(dadger).items()}
+        else:
+            lim = {}
+            avisos.append(f"no flood control limits found for {a}-{m:02d}")
+        for i, v in lim.items():
+            if i in t.index:
+                t[i] = v
+        r[a, m] = t
+    return r
+
+
+def _demanda(cfg, meses, avisos):
+    """Seasonal net-load signal of the decks.
+
+    Deck and ONS net loads differ in level (curtailment, small plants), so only the shape inside
+    the deck is used: each month against the mean of the horizon's first 12 months.
+    """
+    v = {}
+    for a, m in meses:
+        nw = dk.pasta_deck(cfg["decks"], "NW", a, m)
+        s = dk.achar(nw, "sistema.dat") if nw else None
+        v[a, m] = dk.demanda_liquida(s, a, m) if s else None
+    if len(meses) < 12 or any(x is None for x in v.values()):
+        avisos.append("net load needs sistema.dat for 12 months: signal set to neutral")
+        return dict.fromkeys(meses, 0.0)
+    ref = np.mean([v[k] for k in meses[:12]])
+    return {k: float(np.log(x / ref)) for k, x in v.items()}
+
+
+def prever(base, cfg, erros=None):
+    """Run every scenario. Returns a long table and writes one volume_uhe.csv per month."""
+    avisos = []
+    cenarios = dk.listar_prevs(cfg["prevs"])
+    meses = sorted(set().union(*cenarios.values()))
+    for a, b in zip(meses, meses[1:]):
+        if b != proximo(*a):
+            raise SystemExit(f"prevs jump from {a} to {b}")
+    inc = [c for c, f in cenarios.items() if sorted(f) != meses]
+    if inc:
+        raise SystemExit(f"scenarios without all the months: {inc}")
+    nomes = list(cenarios)
+    mod = Modelo(base, cfg)
+    nos = base.rede.nos
+
+    uh, origem = estado_inicial(base, cfg, *meses[0], avisos)
+    obs = base.diario.iloc[-1].clip(0, 100)
+    # A reservoir absent from the deck or with 0 in it may still be real: use the observation
+    s = pd.Series({i: uh.get(i, obs[i]) for i in base.res}, dtype=float).clip(0, 100)
+    S = pd.DataFrame([s] * len(nomes), index=nomes)
+
+    tetos = _tetos(cfg, base, meses, avisos)
+    dem = _demanda(cfg, meses, avisos)
+    # natural flow anomaly of the month before the first one
+    ult = base.natural.iloc[[-1]]
+    if proximo(*base.meses[-1]) != meses[0]:
+        avisos.append(f"ONS history ends at {base.meses[-1]}, not at the month before the first prevs")
+    a0 = mod.anomalia(ult, [base.meses[-1][1]])
+    an = pd.DataFrame([a0.iloc[0]] * len(nomes), index=nomes)
+
+    ids = ler_template(cfg["template"])
+    linhas, vazoes = [], []
+
+    def gravar(k, S, h):
+        for c in nomes:
+            vol = {}
+            for i in ids:
+                if h == 0:
+                    v = uh.get(i, S.at[c, i] if i in S else 0.0)
+                elif i in S.columns:
+                    v = S.at[c, i]
+                else:
+                    v = mod.media.get(i, 0.0) if i in POR_MEDIA else 0.0
+                vol[i] = float(np.clip(np.nan_to_num(v), 0, 100))
+            if k in dem:  # the last state has no deck of its own
+                escrever(cfg["saida"] / c / f"{k[0]}{k[1]:02d}" / "volume_uhe.csv", vol)
+            for i, v in vol.items():
+                if i in S.columns or i in POR_MEDIA:
+                    linhas.append((c, k[0], k[1], rv0(*k), h, i, base.cad.nome.get(i, ""), base.sub.get(i, ""), round(v, 1)))
+
+    gravar(meses[0], S, 0)
+    for h, k in enumerate(meses, 1):
+        nat = pd.DataFrame(
+            [dk.natural_dos_prevs(dk.ler_prevs(cenarios[c][k]), *k, nos, base.cad.posto) for c in nomes],
+            index=nomes)
+        teto = pd.DataFrame([tetos[k]] * len(nomes), index=nomes)
+        S, D, an = mod.passo(S, nat, k[1], semanas(*k) * 7, dem[k], cfg.min_pp, an, teto, cfg.min_jupia)
+        for c in nomes:
+            vazoes += [(c, *k, i, base.cad.nome.get(i, ""), round(nat.at[c, i]), round(D.at[c, i])) for i in nos]
+        gravar(proximo(*k), S, h)
+
+    t = pd.DataFrame(linhas, columns=["cenario", "ano", "mes", "rv0", "horizonte", "usina", "nome", "subsistema", "volume_pct"])
+    if erros is not None:  # 80% band from the backtest errors at the same horizon
+        e = erros[erros.metodo == "modelo"]
+        col = [c for c in e.columns if isinstance(c, (int, np.integer))]
+        q = e.groupby("horizonte")[col].quantile([0.1, 0.9]).stack()
+        faixa = lambda p: [q.get((min(h, 12), p, i), np.nan) if h else 0 for h, i in zip(t.horizonte, t.usina)]
+        t["p10"] = (t.volume_pct - faixa(0.9)).clip(0, 100).round(1)
+        t["p90"] = (t.volume_pct - faixa(0.1)).clip(0, 100).round(1)
+    cfg["saida"].mkdir(parents=True, exist_ok=True)
+    t.to_csv(cfg["saida"] / "resumo_volumes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
+    v = pd.DataFrame(vazoes, columns=["cenario", "ano", "mes", "usina", "nome", "natural_m3s", "defluente_m3s"])
+    v.to_csv(cfg["saida"] / "resumo_vazoes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
+    return t, v, origem, avisos
+
+
+def ear_por_subsistema(t, base):
+    """Energy-weighted storage (%) of each subsystem."""
+    x = t.assign(w=t.usina.map(base.ear_max)).dropna(subset=["w"])
+    x["e"] = x.volume_pct * x.w
+    g = x.groupby(["cenario", "subsistema", "ano", "mes"])[["e", "w"]].sum()
+    return (g.e / g.w).round(1).unstack(["ano", "mes"])

@@ -1,0 +1,165 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from prevearm import decks, previsao
+from prevearm.cadastro import Rede
+from prevearm.calendario import proximo, rv0, semanas
+from prevearm.modelo import HM3, Modelo
+
+RES = [6, 34, 275]
+JUS = {6: 7, 7: 34, 34: 45, 45: 46, 46: 66, 66: 0, 275: 0}
+
+
+@pytest.mark.parametrize("k, dia", [((2027, 1), "2026-12-26"), ((2026, 8), "2026-08-01"), ((2027, 5), "2027-05-01")])
+def test_rv0(k, dia):
+    assert rv0(*k) == pd.Timestamp(dia)
+
+
+def test_semanas_cobrem_o_calendario():
+    k, d = (2024, 1), rv0(2024, 1)
+    for _ in range(60):
+        assert semanas(*k) in (4, 5)
+        d += pd.Timedelta(weeks=semanas(*k))
+        k = proximo(*k)
+        assert d == rv0(*k)
+
+
+def test_rede_pula_usina_sem_reservatorio():
+    r = Rede(RES, JUS)
+    assert r.jus[6] == 34 and r.mon[45] == [34] and r.acima_pp == [6, 34]
+    nat = pd.DataFrame({6: [100.0], 34: [350.0], 45: [500.0], 46: [600.0], 66: [900.0], 275: [80.0]})
+    inc = r.incremental(nat).iloc[0]
+    assert inc[34] == 250 and inc[46] == 100 and inc[275] == 80
+
+
+def test_rede_acusa_ciclo():
+    with pytest.raises(ValueError):
+        Rede([1], {1: 2, 2: 3, 3: 2})
+
+
+@pytest.fixture(scope="module")
+def modelo():
+    """15 years of a synthetic system operated by a simple rule."""
+    rng = np.random.default_rng(0)
+    meses = pd.MultiIndex.from_tuples([(a, m) for a in range(2010, 2025) for m in range(1, 13)], names=["ano", "mes"])
+    n, mes = len(meses), meses.get_level_values(1).values
+    rede = Rede(RES, JUS)
+    saz = 1 + 0.6 * np.cos(2 * np.pi * (mes - 2) / 12)
+    inc = {i: q * saz * np.exp(rng.normal(0, 0.3, n)) for i, q in
+           {6: 900, 34: 3000, 45: 800, 46: 900, 66: 2500, 275: 9000}.items()}
+    nat = pd.DataFrame(index=meses)
+    for i in rede.ordem:
+        nat[i] = inc[i] + sum(nat[k] for k in rede.mon[i])
+    vu = {6: 17000.0, 34: 5500.0, 275: 39000.0}
+    dias = np.array([semanas(*k) * 7 for k in meses])
+    s0, s1, d = {i: np.zeros(n) for i in RES}, {i: np.zeros(n) for i in RES}, {i: np.zeros(n) for i in rede.nos}
+    s = dict.fromkeys(RES, 60.0)
+    for t in range(n):
+        for i in rede.ordem:
+            q = inc[i][t] + sum(d[k][t] for k in rede.mon[i])
+            if i in RES:
+                c = dias[t] * HM3 * 100 / vu[i]
+                fim = np.clip(s[i] + (q - q * (0.6 + 0.6 * s[i] / 100)) * c, 0, 100)
+                s0[i][t], s1[i][t], d[i][t] = s[i], fim, q - (fim - s[i]) / c
+                s[i] = fim
+            else:
+                d[i][t] = q
+    df = lambda x: pd.DataFrame(x, index=meses)
+    base = SimpleNamespace(
+        rede=rede, vu=vu, res=RES, meses=meses, natural=nat[rede.nos], defl=df(d), s0=df(s0), s1=df(s1), dias=dias,
+        demanda=pd.Series(60000.0, index=meses), diario=pd.DataFrame(index=pd.date_range("2010-01-01", "2024-12-31")))
+    cfg = SimpleNamespace(decaimento=5.0, ridge=1.0, usar_demanda=True, min_jupia=3300, min_pp=3900, reserva=10,
+                          pp_hist={0: 3900})
+    return Modelo(base, cfg), base
+
+
+def _passo(mod, nat, s0=60.0, **kw):
+    S = pd.DataFrame({i: [s0] * len(nat) for i in RES})
+    an = pd.DataFrame(0.0, index=S.index, columns=mod.rede.nos)
+    return S, *mod.passo(S, nat.reset_index(drop=True), 8, 28, 0.0, 3900, an, min_jupia=3300, **kw)
+
+
+def test_aprende_a_regra(modelo, monkeypatch):
+    mod, base = modelo
+    monkeypatch.setattr(mod.cfg, "reserva", 100)  # the synthetic rule ignores the downstream minimums
+    k = np.arange(100, 170)
+    an = mod.anomalia(base.natural, base.meses.get_level_values(1)).shift(1).fillna(0)
+    F, _, _ = mod.passo(base.s0.iloc[k], base.natural.iloc[k], base.meses.get_level_values(1)[k], base.dias[k],
+                        0.0, 3900, an.iloc[k])
+    assert (F - base.s1.iloc[k]).abs().mean().max() < 6
+
+
+def test_balanco_hidrico_fecha(modelo):
+    mod, base = modelo
+    nat = base.natural.iloc[[91, 103]]
+    S, F, D, _ = _passo(mod, nat)
+    inc = mod.rede.incremental(nat).reset_index(drop=True)
+    for i in RES:
+        c = 28 * HM3 * 100 / mod.vu[i]
+        entra = inc[i] + sum(D[k] for k in mod.rede.mon[i]) - np.nan_to_num(mod.perda[i][8])
+        np.testing.assert_allclose(F[i] - S[i], (entra - D[i]) * c, atol=1e-6)
+
+
+def test_minimos_puxam_a_cabeceira(modelo, monkeypatch):
+    mod, base = modelo
+    nat = base.natural.iloc[[91]] * 0.25
+    _, F, D, _ = _passo(mod, nat)
+    assert D[45].iloc[0] >= 3300 - 1e-6 and D[46].iloc[0] >= 3900 - 1e-6
+    monkeypatch.setattr(mod.cfg, "reserva", 100)  # nothing available: storage is not touched
+    _, F2, D2, _ = _passo(mod, nat)
+    assert D2[46].iloc[0] < 3900 and (F[[6, 34]] < F2[[6, 34]]).all(axis=None)
+    assert F[275].iloc[0] == F2[275].iloc[0]
+
+
+def test_respeita_teto(modelo):
+    mod, base = modelo
+    teto = pd.DataFrame({i: [50.0] for i in RES})
+    _, F, _, _ = _passo(mod, base.natural.iloc[[91]] * 3, teto=teto)
+    assert (F <= 50 + 1e-9).all(axis=None)
+
+
+def test_dadger(tmp_path):
+    f = tmp_path / "dadger.rv0"
+    f.write_text("UH  260  10                                                            NW\n"
+                 "UH    1  10        80.17               1\nUH    2  10            0               1\n"
+                 "VE    1  95.2095.2096.8098.40\nVE   77  100.0100.0\nVE    6   96.2 96.2 96.2\n")
+    assert decks.volumes_iniciais(f) == {1: 80.17, 2: 0.0}
+    assert decks.volumes_espera(f) == {1: [95.2, 95.2, 96.8, 98.4], 77: [100, 100], 6: [96.2] * 3}
+
+
+@pytest.mark.parametrize("ponto", [".", " "])
+def test_sistema(tmp_path, ponto):
+    lin = lambda v: "2027 " + "".join(f"  {v:>5}{ponto}" for _ in range(12)) + "\n"
+    f = tmp_path / "sistema.dat"
+    f.write_text(" MERCADO DE ENERGIA TOTAL\n XXX\n       XXXJAN. XXXFEV.\n   1\n" + lin(50000)
+                 + "POS " + lin(1)[4:] + "   2\n" + lin(14000) + " 999\n GERACAO DE USINAS NAO SIMULADAS\n XXX\n"
+                 + "   1    1  PCH\n" + lin(3000) + "   1    3  EOL\n" + lin(10000) + "   1    4  UFV\n" + lin(5000)
+                 + "   1    8  UFV MMGD\n" + lin(9000) + " 999\n")
+    assert decks.demanda_liquida(f, 2027, 1) == decks.demanda_liquida(f, 2027, 12) == 49000
+    assert decks.demanda_liquida(f, 2030, 1) is None
+
+
+def test_modif(tmp_path):
+    f = tmp_path / "modif.dat"
+    f.write_text(" USINA    1      CAMARGOS\n VAZMIN  34\n VMAXT     1 2027  96.800 '%'\n VMAXT     2 2027 98.4 '%'\n")
+    assert decks.volume_maximo(f, 2027, 1) == {1: 96.8}
+
+
+def test_prevs_so_usa_as_semanas_do_mes(tmp_path):
+    f = tmp_path / "202702-prevs-seca.rv0"
+    f.write_text("     1    1  10  20  30  40 999 999\n")
+    assert semanas(2027, 2) == 4
+    assert decks.natural_dos_prevs(decks.ler_prevs(f), 2027, 2, [6], {6: 1}) == {6: 25.0}
+    assert decks.listar_prevs(tmp_path) == {"seca": {(2027, 2): f}}
+    with pytest.raises(ValueError):
+        decks.natural_dos_prevs(decks.ler_prevs(f), 2027, 2, [6], {6: 2})
+
+
+def test_volume_uhe_ida_e_volta(tmp_path):
+    f = tmp_path / "a" / "volume_uhe.csv"
+    previsao.escrever(f, {1: 96.24, 2: 0.0, 61: 100.0})
+    assert f.read_bytes().endswith(b"\r\n1;96.2;1\r\n2;0;1\r\n61;100;1\r\nFIM;;\r\n")
+    assert previsao.ler_template(f) == [1, 2, 61]
