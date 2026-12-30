@@ -40,7 +40,9 @@ Output in the `saida` folder:
    plants. It is rebuilt from the reservoir level with the current relation.
 2. **Operating policy.** For each reservoir, ridge regressions learn how storage and outflow respond to
    storage, natural flow, regulated inflow, season, net load and how much of the Porto Primavera minimum is
-   not covered by natural flow. Recent years weigh more.
+   not covered by natural flow. Recent years weigh more: the last three
+   carry 63% of the weight (`decaimento_anos`), because renewables and distributed solar changed how the
+   plants run. A direct signal of renewable share was tested and made the errors larger.
 3. **Cascade water balance.** Reservoirs are solved from upstream to downstream, month by month, so the
    outflow of one is the inflow of the next. Storage stays between the lowest level seen and the cap.
 4. **Jupiá and Porto Primavera minimums.** If the outflow is below the minimum, the missing water is drawn
@@ -54,16 +56,19 @@ Mean absolute error in percentage points, weighted by stored energy capacity:
 
 | Months ahead | Model | Average of the month | Storage unchanged |
 |---|---|---|---|
-| 1 | 3.5 | 18.3 | 6.4 |
-| 3 | 6.4 | 18.4 | 15.6 |
+| 1 | 3.4 | 18.3 | 6.4 |
+| 3 | 6.3 | 18.4 | 15.6 |
 | 6 | 8.2 | 18.6 | 21.8 |
-| 12 | 10.1 | 19.2 | 17.0 |
+| 12 | 9.9 | 19.2 | 17.0 |
 
 The model settings were chosen looking at these same years, so expect slightly larger errors in use.
 
 ## Limits to know
 
-* The past Porto Primavera minimums in the config are assumed from observed outflows.
+* The past Porto Primavera minimums in the config follow published acts from March 2021 on. Before that
+  they are assumed from observed outflows.
+* In the 2022 to 2026 starts, the model still releases a little more water than ONS did, so Southeast
+  storage tends to come out low (about 2 points at 12 months).
 * Itaipu and Jordão have only weekly storage and get their recent mean. Small reservoirs with daily or
   weekly swings (Garibaldi, Retiro Baixo, Peixe Angical, Capim Branco 1) are close to unpredictable.
 * Load, wind and solar enter as a seasonal shape inside the deck. A uniform change of load in every month

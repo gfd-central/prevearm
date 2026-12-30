@@ -12,20 +12,25 @@ saida       = 'saida'
 ano_inicial = 2010
 
 [modelo]
-decaimento_anos = 5.0    # weight of a past year = exp(-age / this)
+decaimento_anos = 3.0    # weight of a past year = exp(-age / this): the last 3 years count for 63%
 ridge = 10.0
 usar_demanda = true      # seasonal net-load signal (load - wind - solar) from the NEWAVE deck
 
 [restricoes]
-# Minimum outflow in m3/s during the forecast, held by drawing on the reservoirs upstream.
+# Minimum outflow in m3/s during the forecast (ANA Resolution 319/2026, in force from 1 Feb 2027), held by drawing on the reservoirs upstream.
 jupia = 3300
 porto_primavera = 3900
 volume_reserva_pct = 10  # upstream reservoirs are not drawn below this level to hold the minimum
 
-# Porto Primavera minimum in force in the past: from (AAAAMM) = m3/s. The model learns how the
-# upstream reservoirs answer to it. ASSUMED from observed outflows; correct it if you have the acts.
+# Past minimum outflow that Porto Primavera was operated to: from (AAAAMM) = m3/s. The model learns
+# how the upstream reservoirs answer to it. From March 2021 it follows the acts and notes of ANA, CREG
+# and ONS. Left out on purpose, because they made the backtest worse: the 2,900 authorised for
+# April to October 2022 and not used, and the returns to 4,600 between reductions since 2023.
+# The values before 2021 (5,500 and the 2014 date) are assumed from observed outflows.
 [restricoes.porto_primavera_historico]
 200001 = 5500
 201404 = 4600
+202103 = 4300
+202105 = 3900
 202106 = 2900
-202109 = 3900
+202111 = 3900
