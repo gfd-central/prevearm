@@ -259,10 +259,12 @@ def test_curva_de_seguranca():
     from prevearm import faixas as fx
     c = fx.ler_curvas(files("prevearm") / "curvas_seguranca.csv")
     out = {156: 772.0, 169: 3688.0}
-    assert fx.maxima(156, 57, 12, out, c) == 500  # example of the technical note
-    assert fx.maxima(169, 53.4, 1, out, c, 90) == 1290
-    assert fx.maxima(169, 58, 5, out, c, 0) == 850 and fx.maxima(169, 59, 8, out, c, 0) == 1000
+    assert fx.maxima(156, 57, 12, out, c) == 500 and fx.maxima(156, 31, 4, out, c) == 150
+    assert fx.maxima(169, 53, 1, out, c, 138) == 1338
+    assert fx.maxima(169, 58, 5, out, c, 0) == 800 and fx.maxima(169, 59, 8, out, c, 0) == 1000
+    assert fx.maxima(169, 22, 8, out, c, 142) == 942  # below the 800 line Xingo keeps its minimum
     assert fx.maxima(169, 65, 5, out, c, 90) == 3688 and fx.maxima(169, 15, 5, out, c, 0) == 900
+    assert fx.ler_acrescimo(files("prevearm") / "curvas_seguranca.csv")[10] == 198
     assert all(v == sorted(v) for v in c.values()) and len(c) == 24
 
 

@@ -56,9 +56,11 @@ Output in the `saida` folder:
    support it with the outflow at 2,000 m³/s; the program warns when that happens.
 
 6. **São Francisco.** In the attention range the outflow of Três Marias and Sobradinho is limited by the ONS
-   security curves (`curvas_seguranca`). The package brings the 2022/2023 ones: point the config to a file with
-   the curves of the cycle in study. The Sobradinho curve is given at Xingó, so the water lost between them, taken
-   from the history of each month, is added. Xingó keeps its minimum (1,100, 800 or 700 m³/s by the range of
+   security curves (`curvas_seguranca`). The package brings the 2026/2027 ones (NT-ONS
+   DOP 0103/2026); months after November 2027 reuse the row of the same month, so point the config to a new file
+   when the next cycle comes out. The outflow is the one of the first line above the storage, as in the example of
+   the GT RH note. The Sobradinho curve is given at Xingó, so the extra outflow of the note (91 to 198 m³/s)
+   is added. Xingó keeps its minimum (1,100, 800 or 700 m³/s by the range of
    Sobradinho) and Itaparica its 30%.
 7. **Paraíba do Sul.** From April to November the storage of the four reservoirs together comes from the policy,
    and the split follows the order of Joint Resolution 1382/2015: Funil, Santa Branca, Paraibuna, Jaguari, each

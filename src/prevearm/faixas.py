@@ -82,9 +82,15 @@ def ler_curvas(arquivo):
         c = l.split("#")[0].strip().split(";")
         if c[0] == "usina":
             cab = [float(x) for x in c[2:]]
-        elif len(c) > 2:
+        elif len(c) > 2 and c[0] != "acrescimo":
             r[int(c[0]), int(c[1])] = [(float(x), q) for x, q in zip(c[2:], cab) if x.strip()]
     return r
+
+
+def ler_acrescimo(arquivo):
+    """{month: m3/s} that Sobradinho releases on top of the outflow at Xingo; empty if the file has none."""
+    c = [l.split("#")[0].strip().split(";") for l in Path(arquivo).read_text(encoding="utf-8").splitlines()]
+    return {int(x[1]): float(x[2]) for x in c if x[0] == "acrescimo"}
 
 
 def maxima(u, volume, mes, outorga, curvas, perda=0.0):

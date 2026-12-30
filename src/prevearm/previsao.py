@@ -5,7 +5,7 @@ import pandas as pd
 from . import decks as dk
 from .cadastro import FUNIL, ITAPARICA, POR_MEDIA, SANTA_CECILIA, TUCURUI
 from .calendario import proximo, rv0, semanas
-from .faixas import ler_curvas, maxima, maximos, minimo_xingo, planilha, sinalizar
+from .faixas import ler_acrescimo, ler_curvas, maxima, maximos, minimo_xingo, planilha, sinalizar
 from .modelo import Modelo
 
 CABECALHO = ("# ID;VOLUME;TIPO: 0 - altera percentualmente o valor, 1 - aplica o valor percentual "
@@ -112,7 +112,8 @@ def prever(base, cfg, erros=None):
 
     tetos = _tetos(cfg, base, meses, avisos)
     seguranca = ler_curvas(cfg["curvas_seguranca"])
-    ate_xingo = lambda m: float(np.nan_to_num(mod.perda[ITAPARICA].get(m, 0)))
+    acrescimo = ler_acrescimo(cfg["curvas_seguranca"])  # without it, the loss seen in the history of the month
+    ate_xingo = lambda m: acrescimo.get(m, float(np.nan_to_num(mod.perda[ITAPARICA].get(m, 0))))
     curva = _curva_tucurui(cfg, meses)
     dem = _demanda(cfg, meses, avisos)
     # natural flow anomaly of the month before the first one
