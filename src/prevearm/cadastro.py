@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 JUPIA, PORTO_PRIMAVERA, ITAIPU, JORDAO = 45, 46, 66, 73
+TUCURUI = 275
 # Useful volume fixed by the decks (minimum = maximum) or with no monthly storage meaning
 SEM_REGULACAO = {107, 135, 311}
 # Weekly or daily storage only: forecast as the recent mean

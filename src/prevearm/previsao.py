@@ -3,8 +3,9 @@ import numpy as np
 import pandas as pd
 
 from . import decks as dk
-from .cadastro import POR_MEDIA
+from .cadastro import POR_MEDIA, TUCURUI
 from .calendario import proximo, rv0, semanas
+from .faixas import sinalizar
 from .modelo import Modelo
 
 CABECALHO = ("# ID;VOLUME;TIPO: 0 - altera percentualmente o valor, 1 - aplica o valor percentual "
@@ -35,27 +36,38 @@ def estado_inicial(base, cfg, ano, mes, avisos):
 
 
 def _tetos(cfg, base, meses, avisos):
-    """Cap (%) at the end of each month, which is the start of the next deck.
+    """Cap (%) at the end of each operating month, the eve of the next RV0.
 
-    The lower of VE in the month's last week and VE in the first week of the next month's DECOMP
-    deck, so no deck starts above its own flood control. VMAXT of modif.dat is used for plants with no VE.
+    VE is weekly, so the cap is the VE of the week that ends that day. VMAXT of modif.dat stands for the
+    week with the last calendar day, usually the next one, so it is used only for plants with no VE.
     """
-    def limites(a, m):
+    r = {}
+    for a, m in meses:
         nw, dc = (dk.pasta_deck(cfg["decks"], p, a, m) for p in ("NW", "DC"))
         modif = dk.achar(nw, "modif.dat") if nw else None
         dadger = dk.achar(dc, *(f"dadger.rv{k}" for k in range(6))) if dc else None
-        return (dk.volume_maximo(modif, a, m) if modif else {}), (dk.volumes_espera(dadger) if dadger else {})
-
-    r = {}
-    for a, m in meses:
-        vmaxt, ve = limites(a, m)
-        n = semanas(a, m)
-        lim = vmaxt | {i: v[min(n, len(v)) - 1] for i, v in ve.items()}
+        lim = dk.volume_maximo(modif, a, m) if modif else {}
+        if dadger:
+            n = semanas(a, m)
+            lim |= {i: v[min(n, len(v)) - 1] for i, v in dk.volumes_espera(dadger).items()}
         if not lim:
             avisos.append(f"no flood control limits found for {a}-{m:02d}")
-        for i, v in limites(*proximo(a, m))[1].items():
-            lim[i] = min(lim.get(i, 100.0), v[0])
         r[a, m] = pd.Series({i: lim.get(i, 100.0) for i in base.res}, dtype=float)
+    return r
+
+
+def _curva_tucurui(cfg, meses):
+    """Tucurui storage (%) at the end of each month in which the deck declares its curve (HV 101).
+
+    The next-to-last stage of the month's deck is the restriction for the RV0 week of the next month.
+    """
+    r = {}
+    for a, m in meses:
+        dc = dk.pasta_deck(cfg["decks"], "DC", a, m)
+        dadger = dk.achar(dc, *(f"dadger.rv{k}" for k in range(6))) if dc else None
+        inf, sup = dk.curva_declarada(dadger, TUCURUI) if dadger else (None, None)
+        if inf and inf == sup:
+            r[a, m] = {TUCURUI: inf / cfg.tucurui_vu * 100}
     return r
 
 
@@ -99,6 +111,7 @@ def prever(base, cfg, erros=None):
     S = pd.DataFrame([s] * len(nomes), index=nomes)
 
     tetos = _tetos(cfg, base, meses, avisos)
+    curva = _curva_tucurui(cfg, meses)
     dem = _demanda(cfg, meses, avisos)
     # natural flow anomaly of the month before the first one
     ult = base.natural.iloc[[-1]]
@@ -133,7 +146,11 @@ def prever(base, cfg, erros=None):
             [dk.natural_dos_prevs(dk.ler_prevs(cenarios[c][k]), *k, nos, base.cad.posto) for c in nomes],
             index=nomes)
         teto = pd.DataFrame([tetos[k]] * len(nomes), index=nomes)
-        S, D, an = mod.passo(S, nat, k[1], semanas(*k) * 7, dem[k], cfg.min_pp, an, teto, cfg.min_jupia)
+        S, D, an = mod.passo(S, nat, k[1], semanas(*k) * 7, dem[k], cfg.min_pp, an, teto, cfg.min_jupia, curva.get(k))
+        for i, x in curva.get(k, {}).items():
+            falta = [c for c in nomes if S.at[c, i] < x - 0.1]
+            if falta:
+                avisos.append(f"plant {i} cannot reach its declared curve at the end of {k[0]}-{k[1]:02d}: {falta}")
         for c in nomes:
             vazoes += [(c, *k, i, base.cad.nome.get(i, ""), round(nat.at[c, i]), round(D.at[c, i])) for i in nos]
         gravar(proximo(*k), S, h)
@@ -156,6 +173,8 @@ def prever(base, cfg, erros=None):
         cfg["saida"] / "resumo_ear.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     v = pd.DataFrame(vazoes, columns=["cenario", "ano", "mes", "usina", "nome", "natural_m3s", "defluente_m3s"])
     v.to_csv(cfg["saida"] / "resumo_vazoes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
+    sinalizar(t, v).to_csv(
+        cfg["saida"] / "flags_ana.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     return t, v, origem, avisos
 
 

@@ -20,6 +20,8 @@ usar_demanda = true      # seasonal net-load signal (load - wind - solar) from t
 # Minimum outflow in m3/s during the forecast (ANA Resolution 319/2026, in force from 1 Feb 2027), held by drawing on the reservoirs upstream.
 jupia = 3300
 porto_primavera = 3900
+tucurui_vol_util_hm3 = 41449.68  # 100% of useful volume in the decks, to read the declared curve (HV 101) in %
+tucurui_vazao_minima = 2000      # m3/s, VAZMIN of the NEWAVE deck: the curve is held down to this outflow
 volume_reserva_pct = 10  # upstream reservoirs are not drawn below this level to hold the minimum
 
 # Past minimum outflow that Porto Primavera was operated to: from (AAAAMM) = m3/s. The model learns

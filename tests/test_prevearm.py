@@ -180,12 +180,47 @@ def test_equivalente_segue_curva_e_divide_subsistemas():
     assert r.N.tolist() == pytest.approx([60, 100], abs=1.5)
 
 
-def test_teto_respeita_o_deck_seguinte(tmp_path):
+def test_teto_usa_a_semana_que_termina_no_rv0(tmp_path):
     from types import SimpleNamespace
     from prevearm.previsao import _tetos
-    for m, ve in ((1, " 90.0 90.0 90.0 90.0 90.0 80.0"), (2, " 70.0 75.0")):
+    for m, ve in ((1, " 99.0 99.0 99.0 99.0 90.0 80.0"), (2, " 70.0 75.0")):
         d = tmp_path / f"DC2027{m:02d}-sem1"
         d.mkdir()
         (d / "dadger.rv0").write_text(f"VE    6  {ve}\n")
     t = _tetos({"decks": tmp_path}, SimpleNamespace(res=[6, 24]), [(2027, 1)], [])
-    assert t[2027, 1][6] == 70 and t[2027, 1][24] == 100
+    assert t[2027, 1][6] == 90 and t[2027, 1][24] == 100
+
+
+def test_curva_declarada_penultimo_estagio(tmp_path):
+    f = tmp_path / "dadger.rv0"
+    f.write_text("HV  101   1    7\nLV  101   1      4144.97  41449.68\nLV  101   6     37719.21  37719.21\n"
+                 "LV  101   7     35066.43  35066.43\nCV  101   1   275           1     VARM\n"
+                 "HV   94   1    7\nLV   94   1                 185.44\nCV   94   1   115           1     VARM\n")
+    assert decks.curva_declarada(f, 275) == (37719.21, 37719.21)
+    assert decks.curva_declarada(f, 115) == (None, 185.44)
+    assert decks.curva_declarada(f, 6) == (None, None)
+
+
+def test_faixas_ana():
+    from prevearm import faixas as fx
+    assert [fx.faixa(24, v, 1) for v in (50, 49.9, 20, 19.9)] == ["normal", "atencao", "atencao", "restricao"]
+    assert [fx.faixa(47, v, 6) for v in (40, 30, 25, 5)] == ["normal", "atencao", "alerta", "restricao"]
+    assert fx.faixa(251, 5, 1) == "atencao" and fx.faixa(251, 5, 7) == "alerta"
+    assert fx.limites(6, "atencao", 4)[0] == 500 and fx.limites(6, "atencao", 5)[0] == 846
+    assert fx.limites(251, "atencao", 5)[0] == 397 and fx.limites(251, "atencao", 6)[0] == 794
+    assert fx.estagio({123: 30, 122: 70, 121: 80, 120: 90}) == 0
+    assert fx.estagio({123: 30, 122: 70, 121: 80, 120: 80}) == 1
+    assert fx.estagio({123: 30, 122: 10, 121: 5, 120: 20}) == 3
+
+
+def test_sinalizar_mudanca_e_limite():
+    from prevearm.faixas import sinalizar
+    t = pd.DataFrame([("a", 2027, m, u, str(u), v) for m, u, v in
+                      ((1, 6, 55.0), (1, 17, 14.0), (2, 6, 45.0), (2, 17, 60.0), (3, 6, 15.0), (3, 17, 10.0))],
+                     columns=["cenario", "ano", "mes", "usina", "nome", "volume_pct"])
+    v = pd.DataFrame([("a", 2027, m, 6, q) for m, q in ((1, 900), (2, 520), (3, 450))],
+                     columns=["cenario", "ano", "mes", "usina", "defluente_m3s"])
+    r = sinalizar(t, v).set_index(["usina", "mes"])
+    assert r.mudanca[6].tolist() == ["", "piorou: normal -> atencao", "piorou: atencao -> restricao"]
+    assert r.alerta[6].tolist() == ["", "", "acima do maximo"]  # 520 is inside the 5% tolerance of 500
+    assert r.faixa[17].tolist() == ["abaixo do piso", "acima do piso", "sem piso"]

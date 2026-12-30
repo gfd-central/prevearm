@@ -22,6 +22,8 @@ class Config:
         self.min_jupia = r.get("jupia", 3300)
         self.min_pp = r.get("porto_primavera", 3900)
         self.reserva = r.get("volume_reserva_pct", 10)
+        self.tucurui_min = r.get("tucurui_vazao_minima", 2000)
+        self.tucurui_vu = r.get("tucurui_vol_util_hm3", 41449.68)
         self.pp_hist = {int(k): v for k, v in r.get("porto_primavera_historico", {}).items()}
         if not self.pp_hist:
             self.pp_hist = {0: self.min_pp}

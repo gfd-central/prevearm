@@ -77,6 +77,30 @@ def volumes_espera(dadger):
     return r
 
 
+def curva_declarada(dadger, usina):
+    """Volume limits (hm3, lower and upper) of a plant's own HV in the next-to-last stage.
+
+    That stage is the week of the next month's RV0. Lower = upper means a declared curve (Tucurui).
+    """
+    hv, lv, dono = {}, {}, {}
+    for l in Path(dadger).read_text(encoding="latin1").splitlines():
+        t = l[:2]
+        if t not in ("HV", "LV", "CV") or l[2:3] != " ":
+            continue
+        k, e = int(l[4:7]), int(l[9:11])
+        if t == "HV":
+            hv[k] = int(l[14:16])
+        elif t == "LV":
+            lv.setdefault(k, {})[e] = [float(x) if x.strip() else None for x in (l[14:24], l[24:34])]
+        else:
+            dono.setdefault(k, set()).add((int(l[14:17]), l[34:].split()[0] if l[34:].split() else ""))
+    for k, d in dono.items():
+        if d == {(usina, "VARM")}:
+            v = [lv[k][e] for e in sorted(lv.get(k, {})) if e <= hv[k] - 1]  # a limit holds until the next one
+            return tuple(v[-1]) if v else (None, None)
+    return None, None
+
+
 def volume_maximo(modif, ano, mes):
     """VMAXT records in % valid in the month: {plant: cap}."""
     r, u = {}, None

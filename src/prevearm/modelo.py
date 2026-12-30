@@ -124,9 +124,10 @@ class Modelo:
         x += [np.sin(w) * s, np.cos(w) * s, np.sin(w) * an, np.cos(w) * an]
         return np.array(x).T
 
-    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None):
+    def passo(self, S, nat, mes, dias, dem, min_pp, an_ant, teto=None, min_jupia=None, alvo=None):
         """Advance one operating month. Each row is an independent case.
 
+        alvo: {plant: end storage (%)} for plants that follow a declared curve.
         S: storage (%) at the start; nat: natural flow at the network nodes (m3/s).
         Returns end storage, outflows and the natural flow anomaly (the next month needs it).
         """
@@ -164,6 +165,8 @@ class Modelo:
             fim = np.clip(fim - np.maximum(self.dmin[i] - d, 0) * c, piso, sup[i])
             # never store more than arrives
             fim = np.minimum(fim, np.maximum(ini + (q - perda) * c, 0))
+            if alvo and i in alvo:  # as close to the curve as the inflow allows
+                fim = np.clip(np.minimum(alvo[i], ini + (q - perda - self.cfg.tucurui_min) * c), 0, 100)
             D[i] = np.maximum(q - perda - (fim - ini) / c, 0)
             F[i] = np.where(falta, np.nan, fim)
         self._garantir_minimos(F, D, inc, conv, min_pp, min_jupia)

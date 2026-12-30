@@ -25,6 +25,7 @@ Output in the `saida` folder:
 | `resumo_volumes.csv` | All scenarios together, with an 80% band from the backtest errors |
 | `resumo_vazoes.csv` | Natural flow and forecast outflow of each reservoir, Jupiá, Porto Primavera and Itaipu |
 | `resumo_ear.csv` | Equivalent storage of each subsystem, with the ONS accounting |
+| `flags_ana.csv` | Operating range of the plants with an ANA resolution, changes of range and outflow limits |
 
 ## Inputs
 
@@ -32,8 +33,8 @@ Output in the `saida` folder:
 * **Modelling workbook**: tabs `Modelagem cascata UHEs` and `Modelagem UHEs`.
 * **prevs**: `AAAAMM-prevs-SCENARIO.rv0`, weekly natural flow by posto. Only the weeks that belong to the
   operating month are used. Incremental flows are rebuilt from the cascade.
-* **Decks**: `UH` of the first DECOMP deck (start storage), `VE` of the dadger (flood control caps; a
-  month never ends above the first `VE` of the next deck), `VMAXT` of `modif.dat` for plants with no `VE`, `sistema.dat` (load, wind, solar).
+* **Decks**: `UH` of the first DECOMP deck (start storage), `VE` of the dadger (flood control caps, using
+  the week that ends on the eve of the next RV0), `VMAXT` of `modif.dat` for plants with no `VE`, `HV 101` (Tucuruí curve), `sistema.dat` (load, wind, solar).
 
 ## Method
 
@@ -48,6 +49,31 @@ Output in the `saida` folder:
    outflow of one is the inflow of the next. Storage stays between the lowest level seen and the cap.
 4. **Jupiá and Porto Primavera minimums.** If the outflow is below the minimum, the missing water is drawn
    from all the reservoirs upstream, in proportion to what each has available.
+
+5. **Tucuruí.** When the deck declares its curve (`LV 101` with equal limits), storage at the next RV0 is the
+   value of the next-to-last stage, in hm³ over 41,449.68. It falls short of the curve only if the inflow cannot
+   support it with the outflow at 2,000 m³/s; the program warns when that happens.
+
+## ANA operating ranges
+
+`flags_ana.csv` has one row per scenario, month and plant: range at the start of the month (`faixa`), whether it
+got better or worse since the month before (`mudanca`), the range at the p10 and p90 of storage, the outflow
+limits of the range and an `alerta` when the forecast outflow breaks them by more than the 5% tolerance.
+The flags do not change the forecast.
+
+| System | Resolution | Plants |
+|---|---|---|
+| Paraíba do Sul | Joint 1382/2015 | Funil, Santa Branca, Paraibuna, Jaguari: depletion stages 1 to 3, since it has no named ranges |
+| Paranaíba | 194/2024 | Emborcação, Itumbiara; 15% floor at São Simão |
+| Grande | 193/2024 | Furnas, M. de Moraes; 15% floor at Marimbondo and Água Vermelha |
+| Paranapanema | 132/2022 | Jurumirim (A.A. Laydner), Chavantes, Capivara: four ranges |
+| São Francisco | 2081/2017 | Três Marias, Sobradinho; 30% floor at Itaparica |
+| Tocantins | 70/2021 | Serra da Mesa |
+
+* The resolutions look at the first day of the month (every week in the Paranapanema); the flag uses the eve of RV0.
+* In the attention range of the São Francisco the maximum comes from yearly security curves. Only the
+  1,000 m³/s dry season ceiling of Sobradinho is checked. Xingó is not a forecast reservoir and is not checked.
+* Limits given as the maximum turbined flow of the grant are not checked.
 
 ## Accuracy
 
