@@ -10,6 +10,7 @@ ANUAIS = {
     "DADOS_HIDROLOGICOS_RES": "dados_hidrologicos_di",
     "BALANCO_ENERGIA_SUBSISTEMA": "balanco_energia_subsistema_ho",
     "EAR_DIARIO_RESERVATORIOS": "ear_reservatorio_di",
+    "EAR_DIARIO_SUBSISTEMA": "ear_subsistema_di",
 }
 
 
@@ -45,7 +46,7 @@ def _ler(pasta, nome, ano_inicial):
         raise SystemExit(f"no {nome} files in {pasta}: run `prevearm baixar` first")
     d = pd.concat([pd.read_parquet(a) for a in arqs], ignore_index=True)
     for c in d.columns:
-        if c.startswith(("val_", "ear_max")):
+        if c.startswith(("val_", "ear_max", "earmax", "ear_res")):
             d[c] = pd.to_numeric(d[c], errors="coerce").astype(float)
     return d
 
@@ -74,8 +75,26 @@ def demanda_liquida(pasta, ano_inicial):
     return v.groupby(pd.to_datetime(b.din_instante).dt.normalize()).mean()
 
 
-def ear_maxima(pasta, ano_inicial):
-    """Latest maximum stored energy (MWmonth) and subsystem of each reservoir."""
-    e = _ler(pasta, "EAR_DIARIO_RESERVATORIOS", ano_inicial)
-    g = e.sort_values("ear_data").groupby("cod_resplanejamento")
-    return g.ear_maxima_total_mwmes.last(), g.id_subsistema.last().str.strip()
+def ear_reservatorios(pasta, ano_inicial):
+    """Maximum total energy and home subsystem of each reservoir, and the energy of each part.
+
+    A part is the energy a reservoir has in one subsystem: its own, or the one downstream.
+    """
+    e = _ler(pasta, "EAR_DIARIO_RESERVATORIOS", ano_inicial).rename(columns={"cod_resplanejamento": "usina"})
+    e["dia"] = pd.to_datetime(e.ear_data)
+    g = e.sort_values("dia").groupby("usina")
+    p = []
+    for sub, sufixo in (("id_subsistema", "proprio"), ("id_subsistema_jusante", "jusante")):
+        q = e[["usina", "dia"]].assign(
+            sub=e[sub].astype("string").str.strip(), ear=e[f"ear_reservatorio_subsistema_{sufixo}_mwmes"],
+            earmax=e[f"earmax_reservatorio_subsistema_{sufixo}_mwmes"])
+        p.append(q[q["sub"].notna() & (q["sub"] != "")])
+    return g.ear_maxima_total_mwmes.last(), g.id_subsistema.last().str.strip(), pd.concat(p, ignore_index=True)
+
+
+def ear_subsistemas(pasta, ano_inicial):
+    """Daily equivalent storage (%) published by ONS."""
+    e = _ler(pasta, "EAR_DIARIO_SUBSISTEMA", ano_inicial)
+    e["ear_verif_subsistema_percentual"] = pd.to_numeric(e.ear_verif_subsistema_percentual, errors="coerce")
+    e["sub"], e["dia"] = e.id_subsistema.str.strip(), pd.to_datetime(e.ear_data)
+    return e.pivot_table(index="dia", columns="sub", values="ear_verif_subsistema_percentual")

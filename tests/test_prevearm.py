@@ -163,3 +163,29 @@ def test_volume_uhe_ida_e_volta(tmp_path):
     previsao.escrever(f, {1: 96.24, 2: 0.0, 61: 100.0})
     assert f.read_bytes().endswith(b"\r\n1;96.2;1\r\n2;0;1\r\n61;100;1\r\nFIM;;\r\n")
     assert previsao.ler_template(f) == [1, 2, 61]
+
+
+def test_equivalente_segue_curva_e_divide_subsistemas():
+    from prevearm.energia import Energia
+    dias = pd.date_range("2025-01-01", periods=1001, freq="h")
+    v = pd.DataFrame({1: np.linspace(0, 100, 1001), 2: np.linspace(0, 100, 1001)}, index=dias)
+    def parte(u, sub, mx, fr):
+        return pd.DataFrame({"usina": u, "sub": sub, "dia": dias, "ear": mx * fr, "earmax": mx})
+    x = v[1].values / 100
+    # plant 2 is at home in SE and also counts in N, where its energy saturates at 50% volume
+    e = Energia(pd.concat([parte(1, "N", 100.0, x), parte(2, "SE", 300.0, x),
+                           parte(2, "N", 100.0, np.minimum(2 * x, 1))]), v)
+    r = e.percentual(pd.DataFrame({1: [20.0, 100.0], 2: [50.0, 100.0]}))
+    assert r.SE.tolist() == pytest.approx([50, 100], abs=1)
+    assert r.N.tolist() == pytest.approx([60, 100], abs=1.5)
+
+
+def test_teto_respeita_o_deck_seguinte(tmp_path):
+    from types import SimpleNamespace
+    from prevearm.previsao import _tetos
+    for m, ve in ((1, " 90.0 90.0 90.0 90.0 90.0 80.0"), (2, " 70.0 75.0")):
+        d = tmp_path / f"DC2027{m:02d}-sem1"
+        d.mkdir()
+        (d / "dadger.rv0").write_text(f"VE    6  {ve}\n")
+    t = _tetos({"decks": tmp_path}, SimpleNamespace(res=[6, 24]), [(2027, 1)], [])
+    assert t[2027, 1][6] == 70 and t[2027, 1][24] == 100

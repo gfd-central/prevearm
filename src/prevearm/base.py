@@ -7,6 +7,7 @@ import pandas as pd
 from . import ons
 from .cadastro import POR_MEDIA, SEM_REGULACAO, Cadastro, Rede
 from .calendario import proximo, rv0
+from .energia import Energia
 
 # From this date ONS publishes useful volumes on the scale the decks use now
 ESCALA_ATUAL = "2024-01-01"
@@ -43,7 +44,7 @@ class Base:
         self.cad = cad = Cadastro(cfg["modelagem"])
         pasta = cfg["cache"] / "ons"
         h = ons.hidrologia(pasta, cfg.ano_inicial)
-        self.ear_max, self.sub = ons.ear_maxima(pasta, cfg.ano_inicial)
+        self.ear_max, self.sub, partes = ons.ear_reservatorios(pasta, cfg.ano_inicial)
         ult = h["cota"].index.max()
 
         cand = [
@@ -59,6 +60,8 @@ class Base:
         dias = pd.date_range(h["cota"].index.min(), ult)
         # short gaps only, so a plant that was not yet operating stays empty
         self.diario = pd.DataFrame(vol).reindex(dias).interpolate(limit=10, limit_area="inside").ffill(limit=3)
+        self.energia = Energia(partes[partes.dia >= ESCALA_ATUAL], self.diario.clip(0, 100))
+        self.ear_ons = ons.ear_subsistemas(pasta, cfg.ano_inicial)
         self.res = [i for i in vol if i not in POR_MEDIA]
         self.rede = Rede(self.res, cad.jusante)
 

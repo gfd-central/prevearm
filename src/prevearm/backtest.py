@@ -40,6 +40,7 @@ def _ano(args):
             e.insert(1, "horizonte", h + 1)
             e.insert(2, "ano_inicio", ano)
             e.insert(3, "mes_alvo", meses[k] % 12 + 1)  # state at the RV0 of the next month
+            e = e.join(pd.DataFrame(real, columns=[f"real_{i}" for i in mod.res]))
             out.append(e)
     return pd.concat(out, ignore_index=True)
 
@@ -64,3 +65,14 @@ def resumo(erros, base):
         "ear_sistema": (e * w).sum(axis=1).abs(),
     })
     return d.groupby(["metodo", "horizonte"]).mean()
+
+
+def resumo_subsistemas(erros, base):
+    """Error of the equivalent storage of each subsystem, against the same equivalent computed with
+    the observed volumes: mean absolute error and mean error (points)."""
+    e = erros
+    real = e[[f"real_{i}" for i in base.res]].set_axis(base.res, axis=1).astype(float).fillna(0)
+    prev = (real + e[base.res].astype(float).fillna(0)).clip(0, 100)
+    d = base.energia.percentual(prev) - base.energia.percentual(real)
+    k = [e.metodo, e.horizonte]
+    return pd.concat({"erro_absoluto": d.abs().groupby(k).mean(), "erro_medio": d.groupby(k).mean()}, axis=1)

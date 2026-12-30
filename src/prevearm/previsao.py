@@ -35,25 +35,27 @@ def estado_inicial(base, cfg, ano, mes, avisos):
 
 
 def _tetos(cfg, base, meses, avisos):
-    """Cap (%) at the end of each month: flood control VMAXT of the NEWAVE deck, else DECOMP VE."""
-    r = {}
-    for a, m in meses:
-        t = pd.Series(100.0, index=base.res)
+    """Cap (%) at the end of each month, which is the start of the next deck.
+
+    The lower of VE in the month's last week and VE in the first week of the next month's DECOMP
+    deck, so no deck starts above its own flood control. VMAXT of modif.dat is used for plants with no VE.
+    """
+    def limites(a, m):
         nw, dc = (dk.pasta_deck(cfg["decks"], p, a, m) for p in ("NW", "DC"))
         modif = dk.achar(nw, "modif.dat") if nw else None
         dadger = dk.achar(dc, *(f"dadger.rv{k}" for k in range(6))) if dc else None
-        if modif:
-            lim = dk.volume_maximo(modif, a, m)
-        elif dadger:
-            n = semanas(a, m)
-            lim = {i: v[min(n, len(v)) - 1] for i, v in dk.volumes_espera(dadger).items()}
-        else:
-            lim = {}
+        return (dk.volume_maximo(modif, a, m) if modif else {}), (dk.volumes_espera(dadger) if dadger else {})
+
+    r = {}
+    for a, m in meses:
+        vmaxt, ve = limites(a, m)
+        n = semanas(a, m)
+        lim = vmaxt | {i: v[min(n, len(v)) - 1] for i, v in ve.items()}
+        if not lim:
             avisos.append(f"no flood control limits found for {a}-{m:02d}")
-        for i, v in lim.items():
-            if i in t.index:
-                t[i] = v
-        r[a, m] = t
+        for i, v in limites(*proximo(a, m))[1].items():
+            lim[i] = min(lim.get(i, 100.0), v[0])
+        r[a, m] = pd.Series({i: lim.get(i, 100.0) for i in base.res}, dtype=float)
     return r
 
 
@@ -146,14 +148,25 @@ def prever(base, cfg, erros=None):
         t["p90"] = (t.volume_pct - faixa(0.1)).clip(0, 100).round(1)
     cfg["saida"].mkdir(parents=True, exist_ok=True)
     t.to_csv(cfg["saida"] / "resumo_volumes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
+    ref = equivalente_res319(t, base)
+    if (ref < 30).any(axis=None):
+        avisos.append("Furnas + Emborcacao + Nova Ponte below 30%: ANA Resolution 319/2026 lets ANA lower the "
+                      f"Jupia and Porto Primavera minimums. Scenarios: {list(ref.index[(ref < 30).any(axis=1)])}")
+    ear_por_subsistema(t, base).stack(["ano", "mes"], future_stack=True).rename("ear_pct").reset_index().to_csv(
+        cfg["saida"] / "resumo_ear.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     v = pd.DataFrame(vazoes, columns=["cenario", "ano", "mes", "usina", "nome", "natural_m3s", "defluente_m3s"])
     v.to_csv(cfg["saida"] / "resumo_vazoes.csv", sep=";", decimal=",", index=False, encoding="utf-8-sig")
     return t, v, origem, avisos
 
 
 def ear_por_subsistema(t, base):
-    """Energy-weighted storage (%) of each subsystem."""
-    x = t.assign(w=t.usina.map(base.ear_max)).dropna(subset=["w"])
-    x["e"] = x.volume_pct * x.w
-    g = x.groupby(["cenario", "subsistema", "ano", "mes"])[["e", "w"]].sum()
-    return (g.e / g.w).round(1).unstack(["ano", "mes"])
+    """Equivalent storage (%) of each subsystem, ONS accounting."""
+    v = t.pivot_table(index=["cenario", "ano", "mes"], columns="usina", values="volume_pct")
+    return base.energia.percentual(v).round(1).rename_axis("subsistema", axis=1).stack().unstack(["ano", "mes"])
+
+
+def equivalente_res319(t, base):
+    """Reference reservoir of ANA Resolution 319/2026: useful volumes of Furnas, Emborcacao and Nova Ponte."""
+    w = base.cad.vol_util[[6, 24, 25]]
+    v = t.pivot_table(index=["cenario", "ano", "mes"], columns="usina", values="volume_pct")[[6, 24, 25]]
+    return ((v * w).sum(axis=1) / w.sum()).round(1).unstack(["ano", "mes"])

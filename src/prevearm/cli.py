@@ -35,6 +35,10 @@ def main(argv=None):
         r.to_csv(cfg["cache"] / "backtest.csv")
         print("Mean absolute error, percentage points of useful volume")
         print(r.unstack(0).round(1).to_string())
+        r = backtest.resumo_subsistemas(e, base)
+        r.to_csv(cfg["cache"] / "backtest_subsistemas.csv")
+        print("\nEquivalent storage of each subsystem, points")
+        print(r.loc["modelo"].round(1).to_string())
         return
     div = conferir(cfg["calendario"])
     if div:

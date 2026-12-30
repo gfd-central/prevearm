@@ -24,6 +24,7 @@ Output in the `saida` folder:
 | `<scenario>/<AAAAMM>/volume_uhe.csv` | One file per month, for the NEWAVE and DECOMP decks of that month |
 | `resumo_volumes.csv` | All scenarios together, with an 80% band from the backtest errors |
 | `resumo_vazoes.csv` | Natural flow and forecast outflow of each reservoir, Jupiá, Porto Primavera and Itaipu |
+| `resumo_ear.csv` | Equivalent storage of each subsystem, with the ONS accounting |
 
 ## Inputs
 
@@ -31,8 +32,8 @@ Output in the `saida` folder:
 * **Modelling workbook**: tabs `Modelagem cascata UHEs` and `Modelagem UHEs`.
 * **prevs**: `AAAAMM-prevs-SCENARIO.rv0`, weekly natural flow by posto. Only the weeks that belong to the
   operating month are used. Incremental flows are rebuilt from the cascade.
-* **Decks**: `UH` of the first DECOMP deck (start storage), `VMAXT` of `modif.dat` or `VE` of the dadger
-  (flood control caps), `sistema.dat` (load, wind, solar).
+* **Decks**: `UH` of the first DECOMP deck (start storage), `VE` of the dadger (flood control caps; a
+  month never ends above the first `VE` of the next deck), `VMAXT` of `modif.dat` for plants with no `VE`, `sistema.dat` (load, wind, solar).
 
 ## Method
 
@@ -52,7 +53,24 @@ Output in the `saida` folder:
 
 Backtest with starts in every month from 2018 to 2026, each year trained only on the years before it.
 Observed flows and load are used, so this is the error of the operation, not of the flow forecast.
-Mean absolute error in percentage points, weighted by stored energy capacity:
+Mean absolute error in percentage points.
+
+**Equivalent storage of each subsystem** (`cache/backtest_subsistemas.csv`):
+
+| Months ahead | SE | NE | S | N |
+|---|---|---|---|---|
+| 1 | 1.1 | 1.8 | 5.8 | 2.9 |
+| 3 | 2.4 | 3.8 | 8.9 | 4.1 |
+| 6 | 3.5 | 5.5 | 9.6 | 4.4 |
+| 12 | 4.6 | 7.7 | 9.9 | 4.4 |
+
+The equivalent is stored energy over maximum energy, with the ONS accounting: Três Marias also counts in
+the Northeast, Serra da Mesa in the North, and so on. The volume to energy curve of each part comes from
+the ONS data since 2024. With observed volumes it matches the percentage published by ONS within 1 point
+in 2024 to 2026. Before 2024 ONS published on another scale, so both sides of the backtest use the current one.
+
+**Plant by plant**, mean of the error of each reservoir weighted by its maximum energy. Errors of
+different plants do not cancel here, so it is larger than the subsystem error:
 
 | Months ahead | Model | Average of the month | Storage unchanged |
 |---|---|---|---|
